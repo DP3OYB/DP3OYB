@@ -1295,6 +1295,12 @@ static void seq_entry(uint32_t pressed)
             follow_hold();                                /* (1.6, #242) */
             step_undo_take(t, 0);                         /* (1.8: each step entered: one undo) */
             if (!add) {
+                uint32_t slen = t->p[P_SLEN] > 0u ? (uint32_t)t->p[P_SLEN] : 1u;
+                uint32_t nx = (ui.cursor + 1u) % slen;
+                while (nx != ui.cursor && t->step[nx].time == ST_TIE) {
+                    t->step[nx].time = ST_REST; t->step[nx].n = 0; t->step[nx].hit = 0;
+                    nx = (nx + 1u) % slen;
+                }
                 st->n = 0;
                 st->time = ST_NOTE;
             }
@@ -1561,9 +1567,12 @@ static void name_copy(void)
     name_open_copy(user ? NK_USER_COPY : NK_PROJ_COPY, src, dst);
 }
 
+static uint8_t step_slide_pend;     /* OCT- pressed in step mode: resolve as TIE or SLIDE on the next note scan */
+static uint32_t oct_up_step_t0;    /* OCT+ pressed in step mode: timestamp for REST vs skip decision on release */
+
 static void ui_input(void)
 {
-    uint32_t pressed = fm1_input_edges(0), notes = fm1_input_note_edges(), now = fm1_ticks(), id, b, k;
+    uint32_t released, pressed = fm1_input_edges(&released), notes = fm1_input_note_edges(), now = fm1_ticks(), id, b, k;
     uint32_t home, rec, save, edit;
     uint32_t oct;
     uint32_t lay, combo = 0, lytap, lkeys, glo, kq = 0;
@@ -1680,6 +1689,8 @@ static void ui_input(void)
             ui.force = 1;
             song.seq_mode = 0;
             song.step_mode = 0;
+            step_slide_pend = 0;
+            oct_up_step_t0 = 0;
             rec_dtap_abort();
         }
     }
@@ -1756,6 +1767,7 @@ static void ui_input(void)
                 project_load(ui.confirm_trk % CHAIN_SILENT);
             } else if (kind == CF_CLEAR_ALL) {
                 (void)project_new();
+                cursor_set(0);
             } else if (kind == CF_CLEAN_SOUND) {
                 if (!chain_busy()) { clean_engine(); ui_message("CLEAN INIT"); }
             } else {
@@ -1765,6 +1777,8 @@ static void ui_input(void)
                 load_end(t);
                 t->nheld = 0;                           /* and the latched arp chord */
                 t->arp_phys = 0;
+                if ((ui.confirm_trk % NTRK) == song.sel)
+                    cursor_set(0);                      /* pattern cleared: step cursor back to start */
                 if (kind == CF_CLEAR_TRK) {
                     char b[12] = "1 CLEARED";
                     b[0] = (char)('1' + ui.confirm_trk);
@@ -1820,17 +1834,9 @@ static void ui_input(void)
                 oct_dn_t = 0;
                 break;
             }
-            if (song.step_mode) {   /* step_mode: OCT- immediately inserts TIE */
-                if (!chain_busy() && !layer_set_open() && !ui.confirm) {
-                    track_t *t = TSEL;
-                    uint8_t pre = ui.cursor;
-                    step_t *st = &t->step[ui.cursor];
-                    step_undo_take(t, 0);
-                    st->time = ST_TIE; st->n = 0; st->hit = 0;
-                    cursor_set(ui.cursor + 1);
-                    ui.force = 1;
-                    if (ui.cursor < pre) { song.step_mode = 0; } else { ui_message("TIE"); }
-                }
+            if (song.step_mode) {   /* step_mode: OCT- + note = SLIDE in; OCT- alone = TIE */
+                if (!chain_busy() && !layer_set_open() && !ui.confirm)
+                    step_slide_pend = 1;
                 break;
             }
             /* double-tap: second press within 400 ms toggles envelope retrigger */
@@ -1858,17 +1864,9 @@ static void ui_input(void)
                 oct_up_t = 0;
                 break;
             }
-            if (song.step_mode) {   /* step_mode: OCT+ immediately inserts REST */
-                if (!chain_busy() && !layer_set_open() && !ui.confirm) {
-                    track_t *t = TSEL;
-                    uint8_t pre = ui.cursor;
-                    step_t *st = &t->step[ui.cursor];
-                    step_undo_take(t, 0);
-                    st->time = ST_REST; st->n = 0; st->hit = 0;
-                    cursor_set(ui.cursor + 1);
-                    ui.force = 1;
-                    if (ui.cursor < pre) { song.step_mode = 0; } else { ui_message("REST"); }
-                }
+            if (song.step_mode) {   /* step_mode: tap = REST, hold >500ms = skip (leave step as-is) */
+                if (!chain_busy() && !layer_set_open() && !ui.confirm)
+                    oct_up_step_t0 = now | 1u;         /* record press time (nonzero) */
                 break;
             }
             /* double-tap: second press within 400 ms toggles note hold */
@@ -1919,8 +1917,45 @@ static void ui_input(void)
     } else if (song.step_mode && !layer_set_open() && !ui.confirm) {   /* universal step entry: any page, any track */
         if (chain_busy()) {
             if (notes) ui_message("STOP TO EDIT");
+            step_slide_pend = 0;
         } else {
             uint8_t pre = ui.cursor;
+            if (step_slide_pend) {
+                if (notes || ui.entry_open) {           /* OCT- while note in progress or just pressed */
+                    track_t *tss = TSEL;
+                    uint32_t slen = tss->p[P_SLEN] > 0u ? (uint32_t)tss->p[P_SLEN] : 1u;
+                    tss->step[(ui.cursor + slen - 1u) % slen].flags |= SF_SLIDE;
+                    step_slide_pend = 0;
+                    ui_message("GLIDE");
+                } else if (released & (1u << panel.btn[B_OCTDN])) {
+                    track_t *tss = TSEL;                /* OCT- released alone: insert TIE */
+                    uint8_t pre2 = ui.cursor;
+                    step_undo_take(tss, 0);
+                    tss->step[pre2].time = ST_TIE;
+                    tss->step[pre2].n = 0;
+                    tss->step[pre2].hit = 0;
+                    cursor_set(pre2 + 1u);
+                    ui.force = 1;
+                    if (ui.cursor < pre2) { song.step_mode = 0; } else { ui_message("TIE"); }
+                    step_slide_pend = 0;
+                }
+            }
+            if (oct_up_step_t0 && (released & (1u << panel.btn[B_OCTUP]))) {
+                uint8_t pre2 = ui.cursor;
+                if (now - oct_up_step_t0 >= 500u * 1000u * FM1_TICKS_PER_US) {
+                    cursor_set(pre2 + 1u);              /* long hold: skip step, leave content intact */
+                    ui.force = 1;
+                    if (ui.cursor < pre2) { song.step_mode = 0; } else { ui_message("SKIP"); }
+                } else {
+                    track_t *tss = TSEL;                /* short tap: insert REST */
+                    step_undo_take(tss, 0);
+                    tss->step[pre2].time = ST_REST; tss->step[pre2].n = 0; tss->step[pre2].hit = 0;
+                    cursor_set(pre2 + 1u);
+                    ui.force = 1;
+                    if (ui.cursor < pre2) { song.step_mode = 0; } else { ui_message("REST"); }
+                }
+                oct_up_step_t0 = 0;
+            }
             seq_entry(notes);
             if (notes && song.step_mode) {
                 if (ui.cursor < pre) song.step_mode = 0;   /* wrapped past end: auto-exit */

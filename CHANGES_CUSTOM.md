@@ -2,6 +2,39 @@
 
 ---
 
+## v1.1.4
+
+### Glide sequencing
+
+**Files:** `firmware/src/seq.c`, `firmware/src/ui_input.c`
+
+Glides now record in both realtime and step recording modes.
+
+**Realtime recording:** when the GLIDE knob (k1 on the VOICE page) is non-zero, every recorded note automatically receives the SF_SLIDE flag. The existing glide-speed parameter controls the portamento time on playback, as it does during live play.
+
+**Step recording:** pressing OCT− while holding a note (or just after pressing it) marks the *previous* step as a glide step, so playback slides into the note you are entering. OCT− released alone still inserts a TIE. The header shows **GLIDE** when the flag is applied, alongside the existing **TIE**, **REST**, and **SKIP** banners.
+
+### Step record quality-of-life fixes
+
+**Files:** `firmware/src/ui_input.c`, `firmware/src/ui_tools.c`
+
+- **Overwrite clears trailing TIEs:** writing a new note to a step now removes any contiguous TIE run that follows it, preventing phantom held-note artefacts.
+- **OCT+ long-press skips the step:** holding OCT+ for more than 500 ms advances the cursor without touching the step's content (**SKIP**); a short tap still writes **REST**.
+- **OCT− glide order-independent:** the OCT− glide gesture works whether OCT− is pressed before or while holding the note.
+- **P-CLR resets the step cursor:** clearing the pattern (SEQ hold → P-CLR) resets the step-record cursor to step 1. Stopping step recording without clearing leaves the cursor in place so recording resumes where it left off.
+
+### Glide visuals
+
+**Files:** `firmware/src/ui_draw.c`, `firmware/src/ui_graph.c`
+
+Glide steps are now visually distinct across all step views:
+
+- **Piano roll (SEQ pages 1–2):** the slide line between glide notes is 2 px wide and drawn in the theme colour instead of the previous 1 px grey line.
+- **64-step footer bar:** glide steps render in the theme colour, distinct from normal (white), accented (orange), and ratcheted (red) steps.
+- **TRACKS page (HOME page 2):** a 2 px connecting tail in green extends from each glide note to the next step cell on melodic (non-drum) tracks.
+
+---
+
 ## v1.1.3
 
 ### Load blank project from empty slot

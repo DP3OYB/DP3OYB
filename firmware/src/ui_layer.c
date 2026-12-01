@@ -506,6 +506,7 @@ static void rec_clear(void)
     load_end(t);
     t->nheld = 0;
     t->arp_phys = 0;
+    cursor_set(0);                                        /* cleared: next step record starts from the top */
     ui_message("SEQUENCE CLEARED");
     if (!lys.loaded)                                    /* (the first one: how to take it back) */
         str_cpy(ui.msg2, "[SAVE] HOLD TO UNDO", sizeof ui.msg2);

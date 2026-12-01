@@ -576,6 +576,7 @@ static const char *tl_do(track_t *t, uint32_t p, uint32_t l)
     case TL_PCLR:
         for (i = 0; i < len; i++)
             step_clear(&t->step[i]);
+        cursor_set(0);
         msg = "SEQUENCE CLEARED";
         break;
     case TL_REV: tl_reverse(t, len); msg = "REVERSED"; break;

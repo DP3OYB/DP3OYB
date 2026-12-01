@@ -350,7 +350,8 @@ static void graph_roll(const track_t *t, uint16_t c)
         if ((st->flags & SF_SLIDE) && step_ratchet(st) == 1u &&   /* (a ratcheted step never slides out) */
             ns->time == ST_NOTE && ns->n && y >= PR_Y0 && y < ybot) {
             int32_t ny = clamp(pr_row_y(ns->note[0]), PR_Y0, ybot - PR_RH);
-            cv_line(x + 10, y + 2, x + 14, ny + 2, T_TEXT);   /* the slide into the next note */
+            cv_line(x + 10, y + 2, x + 14, ny + 2, T_THEME);   /* the slide into the next note */
+            cv_line(x + 10, y + 3, x + 14, ny + 3, T_THEME);   /* second pixel for 2px width */
         }
     }
 }
@@ -1995,6 +1996,10 @@ static void home_track_row(uint32_t c)
             int is_long = p0 + i + 1 < len && s[p0 + i + 1].time == ST_TIE;
             cv_rrect(bx, TR_SB - (acc ? 8 : 5), TR_BW, acc ? 8 : 5, 2,
                      i == ph ? cpl : is_long ? cl : acc ? ca : cn, under);
+            if (!drum_track(t) && (st->flags & SF_SLIDE) && i + 1u < 16u && p0 + i + 1u < len) {
+                int32_t nx = tr_bx(i + 1u);            /* 2px tail connecting slide to the next cell */
+                cv_rect(bx + TR_BW, TR_SB - 3, nx - bx - TR_BW, 2, T_OK);
+            }
             carry = 1;
             continue;
         } else if (st->time == ST_NOTE && st->hit) { /* DRUM hits: a pad, two for two hits or more */

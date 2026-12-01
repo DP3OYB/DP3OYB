@@ -594,6 +594,8 @@ static void rec_note(track_t *t, uint32_t note, uint32_t vel)
     s->time = ST_NOTE;
     if (vel > 110)
         s->flags |= SF_ACCENT;
+    if (t->p[P_GLIDE])
+        s->flags |= SF_SLIDE;
     if (vel > s->vel)
         s->vel = (uint8_t)vel;
     t->seq_active = 1;
