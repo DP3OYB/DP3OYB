@@ -2,6 +2,53 @@
 
 ---
 
+## v1.1.5
+
+### Page label bitmaps
+
+**Files:** `firmware/src/ui_draw.c`
+
+A pixel-art label for the active button family now appears in the top-right corner of the header on every page. Labels are provided for all ten button families: HOME, ENV, LFO, FX, SEL (Scale/Chord), EDIT, GLO, SAVE, ARP, and SEQ. Each label is rendered in the accent colour and drawn atomically as part of the header canvas so there is no flicker on page transitions.
+
+### Header clean-up
+
+**Files:** `firmware/src/ui_draw.c`
+
+Three elements removed from the header to free space for the page label bitmaps and reduce visual clutter:
+
+- **Battery meter**: the battery icon and charge indicator have been removed.
+- **Play / Stop symbols**: the transport icons in the header centre have been removed. Transport state is still reflected by the sequencer step light and the REC LED.
+- **BPM position**: the BPM readout is shifted 30 px to the left, centred on x 90 instead of x 120.
+
+### OCT LED brightness as octave indicator
+
+**Files:** `firmware/src/ui_input.c`
+
+The "OCT ±N" text that previously appeared in the header has been removed. The OCT+ and OCT− LEDs now encode the current octave shift through brightness:
+
+| Shift | OCT LED |
+|-------|---------|
+| 0 (home) | off |
+| ±1 | mid brightness |
+| ±2 | full brightness |
+| ±3 | rapid blink (~6 Hz) |
+
+The existing HOLD (OCT+ breathe) and RETRIG (OCT− breathe) states are preserved; the brightness encoding only applies during normal play.
+
+### Step record is per-track
+
+**Files:** `firmware/src/ui.c`, `firmware/src/ui_input.c`
+
+Step record mode (`song.step_mode`) is now automatically deactivated when switching tracks. Each track requires its own double-tap REC to enter step record, preventing unintended step-record entry after a track switch.
+
+### TRACKS page: K2 changed from PAN to QNTZ
+
+**Files:** `firmware/src/ui_draw.c`
+
+On the TRACKS page (HOME page 2/3), knob 2 now controls **QNTZ** (quantise: OFF or ON) instead of PAN. ON is the default.
+
+---
+
 ## v1.1.4
 
 ### Glide sequencing

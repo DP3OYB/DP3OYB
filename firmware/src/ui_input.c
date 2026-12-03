@@ -59,6 +59,7 @@ static int layer_set_open(void);                       /* (ui_layer.c) */
  * on CALIBRATION / ABOUT OCT+ breathing alone (opens), in ABOUT OCT- lit (back); elsewhere the octave shift */
 #define OCT_BREATH 4u
 #define OCT_BREATH_DN 8u                                /* OCT- breathing (the menu: the previous value) */
+#define OCT_NORMAL 16u                                  /* normal play state: brightness encodes octave depth */
 /* MOMENTARY (1.2, Discussions #72 / #73): LFO held, the knobs' changes are temporary. KNOB 1..4 on HOME and on the
  * sound and FX pages (a value of the selected track or a global sound / FX one, as edit_param sets it; MIXER's LEVEL
  * PAN REV MUTE too, #195; not on the action pages, the lists, STEP, AUTOMATION or SONG, where the knobs pick) change
@@ -165,7 +166,7 @@ static uint32_t oct_leds(void)
         return (song.octave[song.sel] < 0 ? 1u : 0u) | OCT_BREATH;
     if (env_retrig[song.sel % NTRK])                   /* ENV RETRIG active on selected track: OCT- breathes */
         return (song.octave[song.sel] > 0 ? 2u : 0u) | OCT_BREATH_DN;
-    return (song.octave[song.sel] < 0 ? 1u : 0u) | (song.octave[song.sel] > 0 ? 2u : 0u);
+    return OCT_NORMAL | (song.octave[song.sel] < 0 ? 1u : 0u) | (song.octave[song.sel] > 0 ? 2u : 0u);
 }
 
 /* the key LEDs on the grid, bit k = key k: the white keys show where the selected lane hits on the page
@@ -436,10 +437,21 @@ static void ui_leds(void)
     if (song.step_mode && ui.layer != LAYER_REC)
         led_put(nb, panel.btn[B_REC], 1);                /* step_mode: REC breathes */
     k = oct_leds();
-    led_put(nl, panel.btn[B_OCTDN], (int)(k & 1u));
-    led_put(nl, panel.btn[B_OCTUP], (int)((k >> 1) & 1u));
-    led_put(nb, panel.btn[B_OCTUP], (int)(k & OCT_BREATH));
-    led_put(nb, panel.btn[B_OCTDN], (k & OCT_BREATH_DN) != 0u);
+    if (k & OCT_NORMAL) {                              /* normal play state: mid=±1, full=±2, slow-pulse=±3 */
+        int32_t ao = song.octave[song.sel];
+        uint8_t *lev;
+        if (ao < 0) ao = -ao;
+        /* ±3: rapid blink at ~6 Hz (80 ms half-period) — fast enough to be clearly distinct from
+         * the standard breathe (~0.9 Hz) and the BPM tick, with no extra state */
+        lev = ao >= 3 ? ((fm1_ms / 80u) & 1u ? nl : nm) : ao == 2 ? nl : nm;
+        led_put(lev, panel.btn[B_OCTDN], (int)(k & 1u));
+        led_put(lev, panel.btn[B_OCTUP], (int)((k >> 1) & 1u));
+    } else {
+        led_put(nl, panel.btn[B_OCTDN], (int)(k & 1u));
+        led_put(nl, panel.btn[B_OCTUP], (int)((k >> 1) & 1u));
+        led_put(nb, panel.btn[B_OCTUP], (int)(k & OCT_BREATH));
+        led_put(nb, panel.btn[B_OCTDN], (k & OCT_BREATH_DN) != 0u);
+    }
     c = key_leds(&br);
     g = !keys_map ? 0u : grid_on() && !ui.layer && !name_on() ? grid_glow() : 0u;   /* (key_leds: the grid's map) */
     beat = g ? grid_beats() & ~c : 0u;                  /* (the grid's empty beat starts: brighter than the glow) */
@@ -558,6 +570,13 @@ static void tracks_edit(uint32_t slot, int32_t steps)
             trk_fx_pct[song.sel] = (int16_t)clamp((int32_t)trk_fx_pct[song.sel] + delta, 0, 127);
             return;
         }
+    case 1:
+        if (cur_page()->graph == GR_HOME_TRK) {         /* TRACKS: QNTZ toggle */
+            t->p[P_SQNT] = (int16_t)(steps > 0);
+            ml_knob(t, P_SQNT);
+            return;
+        }
+        /* fall through to PAN on other SC_TRK pages (MIXER) */
     default:
         vp = &t->p[P_PAN];
         d = &TP[P_PAN];
@@ -1981,8 +2000,11 @@ static void ui_input(void)
     kq |= lay;
     if (!lay && (s = panel_enc(EN_PRESET)) != 0)
         presets_turn(s);
-    if (!lay && (s = panel_enc(EN_ALGO)) != 0)     /* ALGORITHM: the selected track, on every page */
+    if (!lay && (s = panel_enc(EN_ALGO)) != 0) {   /* ALGORITHM: the selected track, on every page */
         track_select((uint32_t)clamp((int32_t)song.sel + (s > 0 ? 1 : -1), 0, NTRK - 1));
+        step_slide_pend = 0;
+        rec_dtap_abort();
+    }
     if ((s = glo ? sel : panel_enc(EN_SELECT)) != 0) {   /* SELECT knob = global tempo; */
         if (!glo && sel_mode() >= SEL_MODW) {         /* MENU > SELECT MODW / VEL (1.5.6, #84): it plays */
             sel_play(sel_mode(), s);
