@@ -2,6 +2,22 @@
 
 ---
 
+## v1.1.6
+
+### Clean header during notifications
+
+**Files:** `firmware/src/ui_draw.c`
+
+When a timed notification appears in the header (e.g. "LOADED", "RETRIG ON", "NO SAMPLE"), the header is now completely cleared for the duration of the message. All other header elements — track icon, slot letter, BPM, REC mark, step countdown, page label — are hidden, leaving only the notification text on a blank background.
+
+### Page label hidden during long-press layers
+
+**Files:** `firmware/src/ui_draw.c`
+
+The page label bitmap in the top-right corner of the header is now suppressed whenever a long-press layer menu is open (FX, GLO, EDIT, SEQ, etc.). Previously the label from the originating page remained visible while the layer menu was active.
+
+---
+
 ## v1.1.5
 
 ### Page label bitmaps

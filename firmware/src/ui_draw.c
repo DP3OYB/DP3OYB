@@ -681,6 +681,11 @@ static void draw_head(void)
     }
     ui.head_sig = sig;
     cv_begin(240, H_HEAD, T_BG);
+    if (ui.msg_t) {                                      /* message: blank header, text only */
+        head_msg(-1, 220);
+        cv_blit(0, Y_HEAD);
+        return;
+    }
     cv_icon_mid(HEAD_TRK_X, H_HEAD / 2, 16, trk_icon(song.sel, 1), midi_lit(song.sel) ? T_TEXT : T_ACCENT, T_BG);   /* (1.5.5:
                                                        * a MIDI IN note into it, #208: lit) */
     if (slot && (centre || !msg)) {                    /* the slot letter (not under a message centred: its room) */
@@ -721,8 +726,8 @@ static void draw_head(void)
     }
     if (!msg && chain.running)
         head_group();
-    {   /* page label bitmap: overlay top-right corner of the header canvas */
-        uint32_t fam = ui.home ? (uint32_t)FAM_TRK : cur_page()->fam;
+    {   /* page label bitmap: not during long-press layers */
+        uint32_t fam = !ui.layer ? (ui.home ? (uint32_t)FAM_TRK : cur_page()->fam) : FAM_COUNT;
         if (fam < FAM_COUNT) {
             const uint8_t *bm = PAGE_LABEL_BM[fam];
             uint32_t row, col;
