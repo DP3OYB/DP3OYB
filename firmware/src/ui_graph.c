@@ -536,9 +536,13 @@ static void graph_chord(const track_t *t, uint16_t c)
     if (trk_vmode(t) != V_POLY)
         cap = "ROOT ONLY";                              /* MONO / LEGATO / UNISON */
     chord_name(b, (uint32_t)r, mask);
-    cv_text_on(14, 8, &AF_M, b, T_TEXT, T_SURF);
-    GFX_HOOK_ALIGN(0, 0, 0, 8 + AF_M.asc, AL_B, "chord caption on the name's baseline");
-    cv_text_r(226, 8 + AF_M.asc - AF_S.asc, &AF_S, cap, T_MID, T_SURF);   /* on the name's baseline */
+    {
+        int32_t ny = 8, t1 = cv_pin(&ny);           /* (squeezed under the page bar: the two moved as one line) */
+        cv_text_on(14, ny, &AF_M, b, T_TEXT, T_SURF);
+        GFX_HOOK_ALIGN(0, 0, 0, ny + AF_M.asc, AL_B, "chord caption on the name's baseline");
+        cv_text_r(226, ny + AF_M.asc - AF_S.asc, &AF_S, cap, T_MID, T_SURF);   /* on the name's baseline */
+        cv_unpin(t1);
+    }
     lo = nn[0] - nn[0] % 12u;
     cnt = nn[n - 1u] - lo < 24u ? 24u : 36u;
     w = 216u / cnt;
@@ -822,6 +826,32 @@ static void graph_wheel(const track_t *t, uint16_t c)
 }
 /* The FM charts' parts: an operator box 21 x 17 (rows 23 px apart, columns 24), junction dots, Manhattan routes */
 #define FM_BH 17
+static int nav_on(void);
+static int32_t nav_top(void);
+#define NAV_BOT 116                                  /* the graph area's bottom under the page bar (ENV's envelope ends there) */
+/* an FM chart of `rows` operator rows under the page bar (nav_on): the boxes and rows as tall as fit (the numerals'
+ * capitals keep 2 px over and under), the labels on the area's top row, or beside the chart's top row when the
+ * chart needs the whole area (4 rows: its top row is one or two operators wide, in the middle). Returns the bus row
+ * and sets the box height, the row pitch and the labels' row, all relative to cv_oy */
+static const uint8_t FM_FIT[6][2] = {{17, 23}, {15, 21}, {14, 19}, {13, 18}, {12, 17}, {11, 16}};   /* (5 px between rows: a route's
+                                                     * jog row clear of the boxes it passes) */
+static int32_t fm_nav_fit(int32_t rows, int32_t *bh, int32_t *pp, int32_t *ly)
+{
+    int32_t r0 = nav_top(), lab = r0 + 11, k, h = 0, top;
+    for (k = 0; k < 6; k++)
+        if ((h = 14 + FM_FIT[k][0] + (rows - 1) * FM_FIT[k][1]) <= NAV_BOT - lab)
+            break;
+    if (k == 6)
+        for (lab = r0, k = 0; k < 5; k++)
+            if ((h = 14 + FM_FIT[k][0] + (rows - 1) * FM_FIT[k][1]) <= NAV_BOT - lab)
+                break;
+    h = 14 + FM_FIT[k][0] + (rows - 1) * FM_FIT[k][1];
+    *bh = FM_FIT[k][0];
+    *pp = FM_FIT[k][1];
+    *ly = r0 - AF_S_CAP_Y - cv_oy;
+    top = lab + (NAV_BOT - lab - h) / 2;
+    return top + 4 + *bh + (rows - 1) * *pp + 6 - cv_oy;
+}
 static void fm_dot(int32_t x, int32_t y, uint16_t c) { cv_rect(x - 1, y - 1, 3, 3, c); }
 /* a Manhattan route, 1 px: down from (x0, y0) to the jog row jy, across to x1, down to y1 */
 static void fm_route(int32_t x0, int32_t y0, int32_t x1, int32_t jy, int32_t y1, uint16_t c)
@@ -915,6 +945,7 @@ static void graph_fm6(const track_t *t, uint16_t c, uint32_t sel)
     uint32_t hot = ui.hot_t ? (uint32_t)cur_page()->id[ui.hot_col & 3u] : 0u;
     const uint8_t *pt = fm6_patch[(t - trk) % NTRK];
     int32_t x[6], y[6], bus, cl = 240, cr = 0, fb = clamp(pt[FP_FB] + t->p[P_E1], 0, 7);
+    int32_t bh = FM_BH, pp = 23, ly = 4 - GOY;
     uint8_t m[6], fan[6] = {0, 0, 0, 0, 0, 0};
     uint16_t rc = hot == P_E2 ? T_ACCENT : c;
     char b[7] = {'A', 'L', 'G', ' ', (char)('0' + (alg + 1u) / 10u), (char)('0' + (alg + 1u) % 10u), 0};
@@ -930,23 +961,24 @@ static void graph_fm6(const track_t *t, uint16_t c, uint32_t sel)
         for (j = 0; j < 6u; j++)
             fan[j] += (uint8_t)(m[k] >> j & 1u);
     }
-    bus = 50 + (27 + 23 * (int32_t)top) / 2;         /* the chart centred on the 100 px scale */
+    bus = nav_on() ? fm_nav_fit((int32_t)top + 1, &bh, &pp, &ly)
+                   : 50 + (27 + 23 * (int32_t)top) / 2;   /* the chart centred on the 100 px scale */
     for (k = 0; k < 6u; k++) {
         x[k] = 120 + (int32_t)(FM6_CELL[alg][k] & 7u) * 24 - (int32_t)hi * 12;
-        y[k] = bus - 6 - FM_BH - 23 * (int32_t)(FM6_CELL[alg][k] >> 4);
+        y[k] = bus - 6 - bh - pp * (int32_t)(FM6_CELL[alg][k] >> 4);
         if (car >> k & 1u) { cl = x[k] < cl ? x[k] : cl; cr = x[k] > cr ? x[k] : cr; }
     }
     for (k = 0; k < 6u; k++) {                       /* into k: its sources down to its jog row, across, down */
         for (j = 0; j < 6u; j++)
             if (m[k] >> j & 1u) {
                 FM6_CHART_HOOK(FMH_ROUTE, j, k);
-                fm_route(x[j], y[j] + FM_BH, x[k], y[k] - 3, y[k], rc);
+                fm_route(x[j], y[j] + bh, x[k], y[k] - 3, y[k], rc);
                 if (fan[j] > 1u) fm_dot(x[j], y[k] - 3, rc);          /* one operator modulating several */
                 if (m[k] & (m[k] - 1u)) fm_dot(x[k], y[k] - 3, rc);   /* several modulating one */
             }
         if (car >> k & 1u) {
             FM6_CHART_HOOK(FMH_CAR, k, 0);
-            cv_rect(x[k], y[k] + FM_BH, 1, bus - y[k] - FM_BH, T_MID);
+            cv_rect(x[k], y[k] + bh, 1, bus - y[k] - bh, T_MID);
             if (x[k] != cl) fm_dot(x[k], bus, T_MID);
         }
     }
@@ -959,23 +991,23 @@ static void graph_fm6(const track_t *t, uint16_t c, uint32_t sel)
         uint16_t f = hotset >> k & 1u ? T_ACCENT : c, fill = k == sel ? T_ACCENT : fill_c ? f : T_RAISE;
         char n[2] = {(char)('1' + k), 0};
         FM6_CHART_HOOK(FMH_BOX, k, 0);
-        cv_rrect(x[k] - 10, y[k], 21, FM_BH, 3, fill, T_SURF);
-        GFX_HOOK_ALIGN(x[k] - 10, y[k], x[k] + 11, y[k] + FM_BH, AL_HV, "FM6 operator number in its box");
-        cv_text_in(x[k] - 10, y[k] + CAP_IN(S, FM_BH), 21, &AF_S, n, fill_c || k == sel ? T_INK : on ? f : T_DIM, fill);
+        cv_rrect(x[k] - 10, y[k], 21, bh, 3, fill, T_SURF);
+        GFX_HOOK_ALIGN(x[k] - 10, y[k], x[k] + 11, y[k] + bh, AL_HV, "FM6 operator number in its box");
+        cv_text_in(x[k] - 10, y[k] + CAP_IN(S, bh), 21, &AF_S, n, fill_c || k == sel ? T_INK : on ? f : T_DIM, fill);
     }
     FM6_CHART_HOOK(FMH_LABEL, 0, 0);
-    cv_text(10, 4 - GOY, &AF_S, b, hot == P_E0 || hot == P_E7 ? T_ACCENT : T_MID);
+    cv_text(10, ly, &AF_S, b, hot == P_E0 || hot == P_E7 ? T_ACCENT : T_MID);
     if (sel < 6u) {                                  /* the operator picked: "OP3 x1.50" */
         char fq[16] = {'O', 'P', (char)('1' + sel), ' ', 0};
         fop_freq(pt + (5u - sel) * FP_OP, fq + 4);
-        cv_text_r(228, 4 - GOY, &AF_S, fq, T_TEXT, T_SURF);
+        cv_text_r(228, ly, &AF_S, fq, T_TEXT, T_SURF);
     } else if (fm6_bank_slot(fm6_slot[(t - trk) % NTRK]) >= 0) {   /* SLOT B1..B32: the bank voice's name */
         char nm[11];
         for (k = 0; k < 10u; k++)
             nm[k] = (char)pt[FP_NAME + k];
         for (nm[10] = 0; k && nm[k - 1] == ' '; k--)
             nm[k - 1] = 0;
-        cv_text_r(228, 4 - GOY, &AF_S, nm, T_TEXT, T_SURF);
+        cv_text_r(228, ly, &AF_S, nm, T_TEXT, T_SURF);
     }
     FM6_CHART_HOOK(FMH_END, alg, 0);
 }
@@ -1037,7 +1069,7 @@ static void graph_fm(const track_t *t, uint16_t c)
 {
     uint32_t alg = (uint32_t)t->p[P_E0] & 7u, k, j, mods = FM_MOD[alg], car = 0, hop = 9;
     uint32_t hot = ui.hot_t ? (uint32_t)cur_page()->id[ui.hot_col & 3u] : 0u;
-    int32_t x[4], y[4], lo = 7, hi = 0, top = 0, bus, cl = 240, cr = 0, idx = t->p[P_E4];
+    int32_t x[4], y[4], lo = 7, hi = 0, top = 0, bus, cl = 240, cr = 0, idx = t->p[P_E4], bh = FM_BH, pp = 23, ly;
     uint16_t ec = hot == P_E4 ? T_ACCENT : !idx ? T_DIM : idx < 64 ? T_MID : c;
     if (hot >= P_E1 && hot <= P_E3) hop = hot - P_E1 + 1u;
     else if (hot >= P_FM1_ATK && hot < P_E0) hop = (hot - P_FM1_ATK) / 5u;
@@ -1045,22 +1077,23 @@ static void graph_fm(const track_t *t, uint16_t c)
         int32_t col = FM_CELL[alg][k] & 7, row = FM_CELL[alg][k] >> 4;
         lo = col < lo ? col : lo; hi = col > hi ? col : hi; top = row > top ? row : top;
     }
-    bus = 50 + (27 + 23 * top) / 2;                  /* the chart centred on the 100 px scale */
+    bus = nav_on() ? fm_nav_fit(top + 1, &bh, &pp, &ly)
+                   : 50 + (27 + 23 * top) / 2;   /* the chart centred on the 100 px scale */
     for (k = 0; k < 4u; k++) {
         x[k] = 120 + (FM_CELL[alg][k] & 7) * 24 - (lo + hi) * 12;
-        y[k] = bus - 6 - FM_BH - 23 * (FM_CELL[alg][k] >> 4);
+        y[k] = bus - 6 - bh - pp * (FM_CELL[alg][k] >> 4);
         if (FM_CELL[alg][k] < 0x10) { car |= 1u << k; cl = x[k] < cl ? x[k] : cl; cr = x[k] > cr ? x[k] : cr; }
     }
     for (k = 0; k < 4u; k++) {                       /* into k: sources down to its jog row, across, down */
         uint32_t m = (mods >> (4u * k)) & 15u;
         for (j = 0; j < 4u; j++) if (m >> j & 1u) {
             uint32_t fan = mods & (0x1111u << j);
-            fm_route(x[j], y[j] + FM_BH, x[k], y[k] - 3, y[k], ec);
+            fm_route(x[j], y[j] + bh, x[k], y[k] - 3, y[k], ec);
             if (fan & (fan - 1u)) fm_dot(x[j], y[k] - 3, ec);   /* one operator modulating several */
         }
         if (m & (m - 1u)) fm_dot(x[k], y[k] - 3, ec);           /* several modulating one */
         if (car >> k & 1u) {
-            cv_rect(x[k], y[k] + FM_BH, 1, bus - y[k] - FM_BH, T_MID);
+            cv_rect(x[k], y[k] + bh, 1, bus - y[k] - bh, T_MID);
             if (x[k] != cl) fm_dot(x[k], bus, T_MID);
         }
     }
@@ -1070,9 +1103,9 @@ static void graph_fm(const track_t *t, uint16_t c)
         char b[2] = {(char)('1' + k), 0};
         uint32_t on = t->p[P_FM1_LEVEL + k * 5u] != 0, fill_c = (car >> k & 1u) && on;
         uint16_t f = k == hop ? T_ACCENT : c, fill = fill_c ? f : T_RAISE;
-        cv_rrect(x[k] - 10, y[k], 21, FM_BH, 3, fill, T_SURF);
-        GFX_HOOK_ALIGN(x[k] - 10, y[k], x[k] + 11, y[k] + FM_BH, AL_HV, "DIGITAL operator number in its box");
-        cv_text_in(x[k] - 10, y[k] + CAP_IN(S, FM_BH), 21, &AF_S, b, fill_c ? T_INK : on ? f : T_DIM, fill);
+        cv_rrect(x[k] - 10, y[k], 21, bh, 3, fill, T_SURF);
+        GFX_HOOK_ALIGN(x[k] - 10, y[k], x[k] + 11, y[k] + bh, AL_HV, "DIGITAL operator number in its box");
+        cv_text_in(x[k] - 10, y[k] + CAP_IN(S, bh), 21, &AF_S, b, fill_c ? T_INK : on ? f : T_DIM, fill);
     }
 }
 #endif
@@ -1444,15 +1477,24 @@ static void panel_note(const char *a, const char *b, const char *c)
 #define PA_GAP 6                                        /* icon ink -> title ink (setup_title's) */
 static void panel_alert(uint32_t id, const char *a)
 {
-    int32_t bi[4], bt[4], x, y = CAP_IN(M, (int32_t)graph_h());
+    int32_t bi[4], bt[4], x, a0 = 0, ah = (int32_t)graph_h(), y, t1 = cv_ty1, oy = cv_oy;
+    if (t1) {                                           /* under the page bar: in the middle of the area left */
+        a0 = nav_top();
+        ah = NAV_BOT - a0;
+        cv_ty1 = 0;
+        cv_oy = 0;
+    }
+    y = a0 + CAP_IN(M, ah);
     icon_ink(16, id, bi);
     text_ink(&AF_M, a, bt);
     x = HALF_UP(240 - (bi[2] - bi[0] + PA_GAP + bt[2] - bt[0])) - bi[0];
     GFX_HOOK_ALIGN(0, 0, 240, 0, AL_H | AL_N(2), "panel alert centred");
     GFX_HOOK_ALIGN(0, y + AF_M_CAP_Y, 0, y + AF_M_CAP_Y + AF_M_CAP_H, AL_V | AL_PASS, "panel alert icon on its title's line");
     cv_icon_in(x, y + AF_M_CAP_Y, 0, AF_M_CAP_H, 16, id, T_ACCENT, T_SURF);
-    GFX_HOOK_ALIGN(0, 0, 0, (int32_t)graph_h(), AL_V | AL_PASS, "panel alert title in the panel's middle");
+    GFX_HOOK_ALIGN(0, a0, 0, a0 + ah, AL_V | AL_PASS, "panel alert title in the panel's middle");
     cv_text_on(x + bi[2] + PA_GAP - bt[0], y, &AF_M, a, T_TEXT, T_SURF);
+    cv_oy = oy;
+    cv_ty1 = t1;
 }
 
 /* preset browser: the global list (every engine), the current one selected; tag DIM, name TEXT,
@@ -2767,12 +2809,134 @@ static void draw_lfo_tabs(void)
     cv_oy = old_oy;
 }
 
+/* FX, SEL and EDIT: the page bar of ENV and LFO (the same row, boxes, chevrons and colours) over the pages the
+ * family shows for the selected track (EDIT: its engine's). Over 5 pages the names alternate above and below the bar.
+ * The page's graph is moved under it, and squeezed only when it does not fit there (nav_squeeze) */
+#define NAV_MAX 12u
+#define NAV_Y_ABOVE (3 + CAP_IN(S, 13))
+#define NAV_Y_BELOW (28 + CAP_IN(S, 13))
+static int nav_on(void)
+{
+    uint32_t f = cur_page()->fam;
+    return !ui.home && strip_kind() == SK_NONE && (f == FAM_FX || f == FAM_SCL || f == FAM_EDIT);
+}
+static uint32_t nav_pages(const char **names, int32_t *active)
+{
+    const page_t *pg = cur_page();
+    const engine_t *e = ENGINES[TSEL->eng_req % NENGINES];
+    uint32_t i, n = 0;
+    *active = -1;
+    for (i = 0; i < NPAGES && n < NAV_MAX; i++)
+        if (PAGES[i].fam == pg->fam && page_visible(i)) {
+            const char *pt = PAGES[i].scope == SC_ENGINE ? e->page_title[PAGES[i].id[0] != P_E0] : 0;
+            if (i == ui.page)
+                *active = (int32_t)n;
+            if (names)
+                names[n] = pt ? pt : PAGES[i].title;
+            n++;
+        }
+    return n;
+}
+static int32_t nav_top(void)                         /* the graph area's top under the bar */
+{
+    int32_t a;
+    return nav_pages(0, &a) > 5u ? 43 : 33;          /* (under the second row of names: their capitals end at 38) */
+}
+/* the graph drawn in canvas rows c0 .. c1 lands in the area under the bar: centred when it fits, else squeezed */
+static void nav_squeeze(int32_t c0, int32_t c1)
+{
+    int32_t r0 = nav_top(), h = c1 - c0;
+    cv_ty0 = c0;
+    cv_ty1 = c1;
+    if (h <= NAV_BOT - r0) {
+        cv_tz0 = r0 + (NAV_BOT - r0 - h) / 2;
+        cv_tz1 = cv_tz0 + h;
+    } else {
+        cv_tz0 = r0;
+        cv_tz1 = NAV_BOT;
+    }
+}
+/* the canvas rows (cv_oy added) the page's graph draws in, as draw_graph picks it; 0: it places itself under the
+ * bar (the FM charts: fm_nav_fit) */
+static int nav_band(const page_t *pg, const track_t *t, int32_t *c0, int32_t *c1)
+{
+    const engine_t *e = ENGINES[t->eng_req % NENGINES];
+    int32_t a = 15, b = 109;                         /* the scope: 61 +- 46, its trace 2 px */
+    switch (pg->graph) {
+    case GR_FX:    a = GOY + 6;  b = GOY + 91;  break;
+    case GR_SLCR:  a = GOY + 8;  b = GOY + 86;  break;
+    case GR_INS:   a = GOY + 12; b = GOY + 90;  break;
+    case GR_SCALE: a = GOY + 22; b = GOY + 78;  break;
+    case GR_CHORD: a = 8;        b = 110;       break;
+    case GR_ADSR:  a = GOY + 6;  b = GOY + 89;  break;
+    case GR_SLICES: a = 2;       b = 118;       break;
+    case GR_FMOP: case GR_FMOP2: return 0;
+    case GR_FMENV: a = 4;        b = GOY + 91;  break;
+    default:
+        if (pg->scope == SC_ENGINE && e == &ENG_WHEEL) { a = GOY + 2; b = GOY + 91; }
+        else if (pg->scope == SC_ENGINE && e == &ENG_SAMPLE && sample_wave.ready) { a = GOY + 4; b = GOY + 91; }
+        else if (pg->scope == SC_ENGINE && t->eng_req % NENGINES == ENGI_FM6) return 0;
+#if FELUCCA_FM4
+        else if ((pg->scope == SC_ENGINE || pg->id[0] == P_FM1_LEVEL) && t->eng_req % NENGINES == ENGI_DIGITAL) return 0;
+#endif
+        break;
+    }
+    *c0 = a;
+    *c1 = b;
+    return 1;
+}
+static void draw_nav_tabs(void)
+{
+    const char *names[NAV_MAX];
+    int32_t active, slot, seg_start = 5, old_oy = cv_oy;
+    uint32_t i, n = nav_pages(names, &active);
+    int two = n > 5u;
+    if (n < 2u)
+        return;
+    slot = 240 / (int32_t)n;
+    cv_oy = 0;
+    cv_rect(3, 0, 234, nav_top() - 1, T_SURF);       /* (nothing of the graph under the bar) */
+    for (i = 0; i < n; i++) {                        /* the names, each centred over its box (kept on the screen) */
+        int32_t w = text_w(&AF_S, names[i]) + 2, x = (int32_t)i * slot + slot / 2 - w / 2;
+        if (x < 4) x = 4;                            /* (inside the panel, x 3 .. 237) */
+        if (x + w > 236) x = 236 - w;
+        cv_text_in(x, two && (i & 1u) ? NAV_Y_BELOW : NAV_Y_ABOVE, w, &AF_S, names[i],
+                   (int32_t)i == active ? T_REC : T_TEXT, T_SURF);
+    }
+    for (i = 0; i < n; i++) {                        /* the bar: as draw_lfo_tabs */
+        int32_t bx = (int32_t)i * slot + (slot - 9) / 2, gap_x = bx - 2;
+        cv_rect(bx,     18, 9, 1, T_TEXT);
+        cv_rect(bx,     26, 9, 1, T_TEXT);
+        cv_rect(bx,     19, 1, 7, T_TEXT);
+        cv_rect(bx + 8, 19, 1, 7, T_TEXT);
+        if ((int32_t)i == active)
+            cv_rect(bx + 1, 19, 7, 7, T_REC);
+        cv_pset(bx - 6, 19, T_TEXT);
+        cv_pset(bx - 5, 20, T_TEXT);
+        cv_pset(bx - 4, 21, T_TEXT);
+        cv_pset(bx - 4, 23, T_TEXT);
+        cv_pset(bx - 5, 24, T_TEXT);
+        cv_pset(bx - 6, 25, T_TEXT);
+        if (gap_x > seg_start)
+            cv_rect(seg_start, 21, gap_x - seg_start, 2, T_TEXT);
+        cv_rect(bx,     21, 1, 2, T_TEXT);
+        cv_rect(bx + 8, 21, 1, 2, T_TEXT);
+        if ((int32_t)i == active)
+            cv_rect(bx + 1, 21, 7, 2, T_REC);
+        seg_start = bx + 9;
+    }
+    if (235 > seg_start)
+        cv_rect(seg_start, 21, 235 - seg_start, 2, T_TEXT);
+    cv_oy = old_oy;
+}
+
 static void draw_graph(void)
 {
     const page_t *pg = cur_page();
     const track_t *t = TSEL;
     uint16_t c = ACC;
     uint32_t sig;
+    int nav = 0;
     if (!ui.home && pg->graph == GR_TRK) {
         if (NTRK > 4)
             draw_mixer_rows();
@@ -2810,6 +2974,11 @@ static void draw_graph(void)
         cv_oy = 0;
         graph_scope(c);
     } else {
+        if ((nav = nav_on()) != 0) {
+            int32_t c0, c1;
+            if (nav_band(pg, t, &c0, &c1))
+                nav_squeeze(c0, c1);
+        }
         switch (pg->graph) {
         case GR_ADSR:
             if (pg->fam == FAM_ENV) cv_oy += 16;
@@ -2904,8 +3073,11 @@ static void draw_graph(void)
             else { cv_oy = 0; graph_scope(c); }
             break;
         }
+        cv_ty1 = 0;
     }
     cv_oy = 0;
+    if (nav)
+        draw_nav_tabs();
     if (pg->fam == FAM_ENV && !ui.home && strip_kind() == SK_NONE)
         draw_env_tabs();
     if (pg->fam == FAM_LFO && !ui.home && strip_kind() == SK_NONE)

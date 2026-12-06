@@ -75,6 +75,26 @@ static uint32_t cv_w, cv_h;
 static uint16_t cv_bg;           /* what cv_begin cleared the canvas to */
 static uint8_t cv_scroll;        /* 1: drawing a scrolled view (its text may run past the canvas) */
 static int32_t cv_oy;            /* y offset for graph drawing */
+/* the squeeze (ui_graph.c nav_squeeze): canvas rows cv_ty0 .. cv_ty1 (cv_oy added) land in cv_tz0 .. cv_tz1; off
+ * when cv_ty1 is 0. Shapes are moved and scaled; a text, icon or keycap only moved (its top row), never scaled */
+static int32_t cv_ty0, cv_ty1, cv_tz0, cv_tz1;
+static int32_t cv_tyf(int32_t y)
+{
+    int32_t d = cv_ty1 - cv_ty0, v = (y - cv_ty0) * (cv_tz1 - cv_tz0);
+    return cv_tz0 + (v >= 0 ? v / d : -((-v + d - 1) / d));
+}
+#define CV_TY(y) (cv_ty1 ? cv_tyf(y) : (y))
+/* a text, icon or keycap at y: its row under the squeeze, then the squeeze off while it is drawn (cv_unpin after) */
+static int32_t cv_pin(int32_t *y)
+{
+    int32_t t1 = cv_ty1;
+    if (t1) {
+        *y = cv_tyf(*y + cv_oy) - cv_oy;
+        cv_ty1 = 0;
+    }
+    return t1;
+}
+static void cv_unpin(int32_t t1) { cv_ty1 = t1; }
 static int16_t cv_cy0, cv_cy1;   /* text clip: canvas rows cv_cy0 .. cv_cy1 - 1 (cv_begin: the whole canvas) */
 static uint8_t cv_flip;          /* cv_alpha_hc: the cell mirrored left <-> right (the header's metronome, ui_draw.c) */
 
@@ -230,16 +250,18 @@ static void cv_blit_from(uint32_t x, uint32_t y, uint32_t r0)
 
 static inline void cv_pset(int32_t x, int32_t y, uint16_t c)
 {
-    y += cv_oy;
+    y = CV_TY(y + cv_oy);
     if ((uint32_t)x < cv_w && (uint32_t)y < cv_h)
         cv_px[(uint32_t)y * cv_w + (uint32_t)x] = swap16(c);
 }
 
 static void cv_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
 {
-    int32_t x1 = x + w, y1 = y + h + cv_oy, i;
+    int32_t x1 = x + w, y1 = CV_TY(y + h + cv_oy), i;
     uint16_t sc = swap16(c);
-    y += cv_oy;                             /* clipped once, then filled row by row */
+    y = CV_TY(y + cv_oy);                   /* clipped once, then filled row by row */
+    if (h > 0 && y1 <= y)                   /* (squeezed: never thinner than a row) */
+        y1 = y + 1;
     if (x < 0)
         x = 0;
     if (y < 0)
@@ -256,7 +278,7 @@ static void cv_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
 /* a divider (LINE): a 1 px T_RULE line on the canvas, a cell edge for the host lint */
 static void cv_rule(int32_t x, int32_t y, int32_t w, int32_t h)
 {
-    GFX_HOOK_CELL(x, y + cv_oy, x + w, y + h + cv_oy);
+    GFX_HOOK_CELL(x, CV_TY(y + cv_oy), x + w, CV_TY(y + h + cv_oy));
     cv_rect(x, y, w, h, T_RULE);
 }
 
@@ -269,7 +291,24 @@ static void cv_frame(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
     cv_rect(x + w - 1, y, 1, h, c);
 }
 
+static void cv_line_raw(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint16_t c);
+/* squeezed: the end points moved, the line drawn between them unscaled (cv_line_t keeps its thickness) */
 static void cv_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint16_t c)
+{
+    int32_t t1 = cv_ty1, oy = cv_oy;
+    if (!t1) {
+        cv_line_raw(x0, y0, x1, y1, c);
+        return;
+    }
+    y0 = cv_tyf(y0 + oy);
+    y1 = cv_tyf(y1 + oy);
+    cv_ty1 = 0;
+    cv_oy = 0;
+    cv_line_raw(x0, y0, x1, y1, c);
+    cv_oy = oy;
+    cv_ty1 = t1;
+}
+static void cv_line_raw(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint16_t c)
 {
     int32_t dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
     int32_t dy = y1 > y0 ? y0 - y1 : y1 - y0, sy = y0 < y1 ? 1 : -1;
@@ -293,9 +332,17 @@ static void cv_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint16_t c)
 /* a line `thick` px tall (the scope's trace: 2) */
 static void cv_line_t(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint16_t c, int32_t thick)
 {
-    int32_t t;
+    int32_t t, t1 = cv_ty1, oy = cv_oy;
+    if (t1) {
+        y0 = cv_tyf(y0 + oy);
+        y1 = cv_tyf(y1 + oy);
+        cv_ty1 = 0;
+        cv_oy = 0;
+    }
     for (t = 0; t < thick; t++)
-        cv_line(x0, y0 + t, x1, y1 + t, c);
+        cv_line_raw(x0, y0 + t, x1, y1 + t, c);
+    cv_oy = oy;
+    cv_ty1 = t1;
 }
 
 /* coverage (0..16) of corner pixel (i, j) of a radius-r corner, (0, 0) the outermost: 4 x 4 samples */
@@ -314,7 +361,7 @@ static uint32_t rr_cov(int32_t r, int32_t i, int32_t j)
 static void cv_rrect(int32_t x, int32_t y, int32_t w, int32_t h, int32_t r, uint16_t c, uint16_t under)
 {
     int32_t i, j;
-    GFX_HOOK_CELL(x, y + cv_oy, x + w, y + h + cv_oy);   /* (the lint: what is drawn on it stays inside it) */
+    GFX_HOOK_CELL(x, CV_TY(y + cv_oy), x + w, CV_TY(y + h + cv_oy));   /* (the lint: what is drawn on it stays inside it) */
     if (r < 0) r = -r;                           /* (-r: rounded in every style: a keycap-like cushion) */
     else if (ux.style == ST_LINE) r = 0;         /* LINE: square cursors, selections and fills (FLAT: rounded) */
     if (r > w / 2) r = w / 2;
@@ -604,7 +651,8 @@ static int32_t text_run(int32_t x, int32_t y, const aafont_t *f, const char *s, 
 static int32_t cv_text_flags(int32_t x, int32_t y, const aafont_t *f, const char *s, uint16_t fg, uint16_t bg,
                              uint32_t flags)
 {
-    int32_t b[4], pen = text_run(x, y, f, s, ramp(fg, bg), b);
+    int32_t t1 = cv_pin(&y), b[4], pen = text_run(x, y, f, s, ramp(fg, bg), b);
+    cv_unpin(t1);
     if (GFX_HOOKS && b[2] > b[0]) {
         int32_t y0 = b[1], y1 = b[3];
         if (b[0] < 0 || b[2] > (int32_t)cv_w || y0 + cv_oy < cv_cy0 || y1 + cv_oy > cv_cy1)
@@ -744,7 +792,9 @@ static int32_t cv_keycap(int32_t x, int32_t y, uint32_t id, uint16_t fill, uint1
 {
     const kc_t *k = &KC[id < KC_COUNT ? id : 0u];
     const uint16_t *rv = kc_ramp(under, fill, ink);
+    int32_t t1 = cv_pin(&y);
     cv_alpha(x, y, k->w, KC_H, KC_DATA + k->off, rv);
+    cv_unpin(t1);
     if (x < 0 || x + k->w > (int32_t)cv_w || y + cv_oy < 0 || y + KC_H + cv_oy > (int32_t)cv_h)
         GFX_HOOK_TEXT(x, y + cv_oy, x + k->w, y + KC_H + cv_oy, k->label, 6u);      /* cut by the canvas */
     else

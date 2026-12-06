@@ -2,6 +2,24 @@
 
 ---
 
+## v1.1.8
+
+### Page navigation bar on FX, SEL and EDIT
+
+**Files:** `firmware/src/ui_graph.c`, `firmware/src/gfx.c`, `firmware/src/icons.c`
+
+The arrow bar from the ENV and LFO pages now appears on every page of the FX, SEL (SCL) and EDIT buttons, at the same height and in the same style: each page of the family is a box on the bar, the current one filled red with its name in red. Only the pages that exist for the selected track's engine are listed (EDIT shows 5 to 8 depending on the engine). With more than five pages the names alternate above and below the bar so they stay readable.
+
+The page graphs move down to sit under the bar. Graphs that fit keep their full size; taller ones (FX faders, slicer steps, chord keys, sample and slice waveforms, OP ENV) are scaled down vertically, with all text kept at its normal size. The FM6 algorithm charts use smaller operator boxes and row spacing so they fit without squashing the numbers.
+
+### Footer: engine and sound stacked, larger page name
+
+**Files:** `firmware/src/ui_draw.c`
+
+The engine name and sound name in the bottom left are now stacked (engine above, sound below, left-aligned) instead of side by side. The page name and number in the bottom right now use the same larger font as the SAVE slot list, making the current page easier to read at a glance.
+
+---
+
 ## v1.1.7
 
 ### Boot screen shows the correct version

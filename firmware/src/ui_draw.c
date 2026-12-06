@@ -1388,25 +1388,38 @@ static void draw_foot(void)
     } else {
         draw_foot64(t);
     }
-    {   /* row 2: engine icon + name, sound, page title at the right with its icon before it (MIXER, PHRASES, SONG,
-         * AUTOMATION); icons: their ink on the names' capitals */
+    {   /* row 2: the engine's name over the sound's (S, both from x 5: capitals at rows 18..25 and 28..35, a Q's tail
+         * to 37), the page's
+         * title and number at the right in M (the SAVE list's face; S when M would cut the engine's name), centred on
+         * the two, its icon before it (MIXER, PHRASES, SONG, AUTOMATION) on its capitals */
         uint32_t pi = ui.home ? ICON_NONE : page_icon(pg);
-        int32_t r = show_hint ? 202 : 232, tx, ex, need = text_w(&AF_S, pn), ew = text_w(&AF_S, ename);
-        ex = 8 + (ew < 80 ? ew : 80);                     /* (where the engine's name ends) */
-        tx = r - text_w(&AF_S, ti) - (pi != ICON_NONE ? 16 : 0);
-        if (!ui.home && pg->graph == GR_EVENTS && tx - 12 - (ex + 10) < need) {
-            str_cpy(ti + 4, ti + 10, sizeof ti - 4);    /* #93: "AUTOMATION 6/6" -> "AUTO 6/6" where the sound's name */
-            tx = r - text_w(&AF_S, ti) - (pi != ICON_NONE ? 16 : 0);   /* would be cut (MENU > LARGE) */
+        int32_t r = show_hint ? 202 : 232, tx, ew = text_w(&AF_S, ename), need = text_w(&AF_S, pn);
+        const aafont_t *tf = &AF_M;
+        int32_t ty = 18, tcy = 18 + AF_M_CAP_Y, tch = AF_M_CAP_H;   /* M capitals 22..32: on the two names' middle */
+        uint16_t tc = T_MID;
+        if ((tc >> 11) == (tc & 31u))                   /* a gray MID (GREY) exactly gray: M's edges on BG stay gray */
+            tc = (uint16_t)((tc & 0xF81Fu) | ((uint32_t)(tc >> 11) << 6));
+        ew = ew < 80 ? ew : 80;
+        tx = r - text_w(tf, ti) - (pi != ICON_NONE ? 16 : 0);
+        if (!ui.home && pg->graph == GR_EVENTS && tx - 8 - 5 < (need > ew ? need : ew)) {
+            str_cpy(ti + 4, ti + 10, sizeof ti - 4);    /* #93: "AUTOMATION 6/6" -> "AUTO 6/6" where a name would be cut */
+            tx = r - text_w(tf, ti) - (pi != ICON_NONE ? 16 : 0);
         }
-        x = 5;
-        x = cv_text_fit(x, 19, &AF_S, ename, T_THEME, T_BG, 80);
-        cv_free_text(x + 10, 19, &AF_S, pn, T_TEXT, T_BG, tx - 12 - (x + 10));
+        if (tx - 8 - 5 < ew) {                          /* a long title: S, the engine's name whole */
+            tf = &AF_S;
+            ty = 19;                                    /* (S capitals 23..30) */
+            tcy = 19 + AF_S_CAP_Y;
+            tch = AF_S_CAP_H;
+            tx = r - text_w(tf, ti) - (pi != ICON_NONE ? 16 : 0);
+        }
+        x = tx - 8 - 5;                                 /* the names' room left of the title */
+        cv_text_fit(5, 14, &AF_S, ename, T_THEME, T_BG, x < 80 ? x : 80);
+        cv_free_text(5, 24, &AF_S, pn, T_TEXT, T_BG, x);
         if (pi != ICON_NONE) {
-            GFX_HOOK_ALIGN(0, 19 + AF_S_CAP_Y, 0, 19 + AF_S_CAP_Y + AF_S_CAP_H, AL_V,
-                           "footer icons on the names' line");
-            cv_icon_in(tx, 19 + AF_S_CAP_Y, 0, AF_S_CAP_H, 12, pi, T_MID, T_BG);
+            GFX_HOOK_ALIGN(0, tcy, 0, tcy + tch, AL_V, "footer icon on the title's line");
+            cv_icon_in(tx, tcy, 0, tch, 12, pi, tc, T_BG);
         }
-        cv_text_r(r, 19, &AF_S, ti, T_MID, T_BG);
+        cv_text_r(r, ty, tf, ti, tc, T_BG);
     }
     if (show_hint)
         cv_bmpk(213, 18, BMP_TAPHOLD, 20, T_TEXT);
