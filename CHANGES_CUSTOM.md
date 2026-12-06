@@ -2,6 +2,16 @@
 
 ---
 
+## v1.1.7
+
+### Boot screen shows the correct version
+
+**Files:** `firmware/src/ui_draw.c`
+
+The power-on splash screen showed a hardcoded "1.1.4" regardless of the installed version. It now reads the same version string as the menu and editor, so it always matches the installed firmware.
+
+---
+
 ## v1.1.6
 
 ### Clean header during notifications

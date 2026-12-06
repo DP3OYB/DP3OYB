@@ -1826,8 +1826,8 @@ static void draw_columns(void)
 /* FM-1 build: animated power-on splash (main.c, platforms/host/felucca_host.c).
  * Logo: 193 x 35 px, 2 bits a pixel (high bits first): 0 clear, 1 white, 2 red, 3 blue; source is the ASCII art
  * supplied at build time (. W R B). */
-#ifndef FM1_BUILD_VERSION
-#define FM1_BUILD_VERSION "1.1.4"
+#ifndef FM1_BUILD_VERSION   /* FELUCCA_VERSION without its leading 'v' */
+#define FM1_BUILD_VERSION (FELUCCA_VERSION[0] == 'v' ? FELUCCA_VERSION + 1 : FELUCCA_VERSION)
 #endif
 #define FM1_LOGO_W 193
 #define FM1_LOGO_H 35
