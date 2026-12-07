@@ -14,11 +14,61 @@
 static int32_t graph_ht = 100;
 #include "ui_fm6op.c"                                /* EDIT > OPERATOR, OP ENV, OPERATOR 2: FM6's operators (their charts below) */
 
+/* the scope's chart (graph_scope; ENV's inside the envelope, graph_adsr): two centred simple moving averages of the
+ * output (fast SC_FAST, slow SC_SLOW samples), triggered on a rising zero crossing, auto-scaled. Per column: the band
+ * between the two averages TEXT; from the zero line to the nearer average REC above zero, ACCENT below (both on one
+ * side only; across zero the band alone); the two lines THEME. et 0: zero line cy, amplitude a; else per column the
+ * space between et[x] and bot (its middle the zero line, the chart clipped to it; none where et[x] is bot) */
+#define SC_FAST 4
+#define SC_SLOW 24
+static int16_t snap[SCOPE_N] __attribute__((section(".pool")));
+static void sc_vfill(int32_t x, int32_t y0, int32_t y1, uint16_t c)   /* a column x, rows y0 .. y1 (either order) */
+{
+    if (y0 > y1) { int32_t t = y0; y0 = y1; y1 = t; }
+    if (y1 > y0) cv_rect(x, y0, 1, y1 - y0, c);
+}
+static void sc_draw(const int16_t *et, int32_t bot, int32_t cy, int32_t a)
+{
+    uint32_t w = scope_w, i, trig = SC_SLOW / 2u;
+    int32_t x, peak = 1500, pf = -1, pz = -1, sf = 0, ss = 0, lo = -32768, hi = 32767;
+    for (i = 0; i < SCOPE_N; i++) {
+        snap[i] = scope_buf[(w + i) & (SCOPE_N - 1u)];
+        if (snap[i] > peak) peak = snap[i];
+        else if (-snap[i] > peak) peak = -snap[i];
+    }
+    for (i = SC_SLOW / 2u + 1u; i < SCOPE_N - 240u - SC_SLOW / 2u; i++)
+        if (snap[i - 1] < 0 && snap[i] >= 0) { trig = i; break; }
+    for (i = trig - SC_FAST / 2u; i < trig + SC_FAST / 2u; i++) sf += snap[i];   /* the windows' running sums */
+    for (i = trig - SC_SLOW / 2u; i < trig + SC_SLOW / 2u; i++) ss += snap[i];
+    for (x = 0; x < PANEL_W; x++) {
+        uint32_t j = trig + (uint32_t)x;
+        int32_t f = sf / (int32_t)SC_FAST, s = ss / (int32_t)SC_SLOW, yf, ys, px = PANEL_X0 + x;
+        sf += snap[j + SC_FAST / 2u] - snap[j - SC_FAST / 2u];
+        ss += snap[j + SC_SLOW / 2u] - snap[j - SC_SLOW / 2u];
+        if (et) {                                       /* inside the envelope */
+            lo = et[x] + 1; hi = bot - 1;
+            if (hi - lo < 2) { pf = pz = -1; continue; }
+            cy = (lo + hi) / 2; a = (hi - lo) / 2;
+        }
+        yf = cy - f * a / peak; ys = cy - s * a / peak;
+        if (yf < lo) yf = lo; else if (yf > hi) yf = hi;
+        if (ys < lo) ys = lo; else if (ys > hi) ys = hi;
+        if (f >= 0 && s >= 0) sc_vfill(px, cy, f < s ? yf : ys, T_REC);           /* zero .. the nearer, above */
+        else if (f < 0 && s < 0) sc_vfill(px, cy, f > s ? yf + 1 : ys + 1, T_ACCENT);   /* below */
+        sc_vfill(px, yf < ys ? yf : ys, (yf < ys ? ys : yf) + 1, T_TEXT);              /* the band between */
+        if (pf >= 0) {
+            cv_line(px - 1, pz, px, ys, T_THEME);
+            cv_line(px - 1, pf, px, yf, T_THEME);
+        }
+        pf = yf; pz = ys;
+    }
+}
+
 /* Matches voice.c: attack is linear, decay and release are exponential
  * (env += (target - env) * k each tick, ~99 % after the set time). Time
  * axis is the parameter value (the times themselves are exponential). */
-/* fill a vertical strip of the envelope area: between curve y and baseline bot */
-#define ENV_FILL(x, y) cv_rect((x), (y), 1, (bot) - (y) + 1, T_REC)
+/* the envelope is an outline (the curve, the baseline); its area holds the scope's chart (sc_draw): ENV_FILL is a no-op */
+#define ENV_FILL(x, y) ((void)(x), (void)(y))
 
 static void graph_adsr(const track_t *t, uint16_t c)
 {
@@ -63,7 +113,8 @@ static void graph_adsr(const track_t *t, uint16_t c)
         ENV_FILL(x3 + i, ey);
         env_top[(x3 + i) - PANEL_X0] = (int16_t)ey;
     }
-    /* curve lines on top */
+    sc_draw(env_top, bot, 0, 0);                                        /* the scope inside the envelope */
+    cv_line_t(x0, bot, x3 + r, bot, c, 2);                              /* the outline: the baseline, the curve */
     cv_line_t(x0, bot, x1, top, c, 2);                                  /* attack: linear */
     px = x1;
     py = top;
@@ -85,29 +136,6 @@ static void graph_adsr(const track_t *t, uint16_t c)
         cv_line_t(px, py, x3 + i, EGY(sus * e >> 15), c, 2);
         px = x3 + i;
         py = EGY(sus * e >> 15);
-    }
-    /* scope overlay: oscilloscope fitted inside the envelope fill; y=0 at mid-height of envelope */
-    {
-        uint32_t sw = scope_w, strig = 0;
-        int32_t speak = 1500, spy = -1;
-        for (i = 0; i < (int32_t)SCOPE_N; i++) {
-            int16_t s = scope_buf[(sw + (uint32_t)i) & (SCOPE_N - 1u)];
-            if (s > speak) speak = s; else if (-s > speak) speak = -s;
-        }
-        for (i = 1; i < (int32_t)(SCOPE_N - 240u); i++) {
-            if (scope_buf[(sw + (uint32_t)(i - 1)) & (SCOPE_N - 1u)] < 0 &&
-                scope_buf[(sw + (uint32_t)i) & (SCOPE_N - 1u)] >= 0) { strig = (uint32_t)i; break; }
-        }
-        for (i = 0; i < PANEL_W; i++) {
-            int16_t s = scope_buf[(sw + strig + (uint32_t)i) & (SCOPE_N - 1u)];
-            int32_t et = env_top[i], mid = (et + bot) / 2, amp = (bot - et) / 2;
-            int32_t sy = mid - s * amp / speak;
-            if (sy < et) sy = et;
-            if (sy > bot) sy = bot;
-            if (i && spy >= 0)
-                cv_line_t(PANEL_X0 - 1 + i, spy, PANEL_X0 + i, sy, c, 1);
-            spy = sy;
-        }
     }
 #undef EGY
 }
@@ -2243,32 +2271,14 @@ static void draw_home_tracks(void)
     for (c = 0; c < NTRK; c++)
         home_track_row(c);
 }
-/* oscilloscope of the output, triggered on a rising zero crossing: a RAISE centre line, the trace 2 px (in silence
- * a flat line on it; MENU > SCREEN OFF keeps it from staying on the panel for hours) */
+/* the oscilloscope (HOME, EDIT, LFO, MENU > LARGE's strip): the moving-average chart (sc_draw above) on a RAISE zero
+ * line, in silence a flat line on it (MENU > SCREEN OFF keeps it from staying on the panel for hours) */
 static void graph_scope(uint16_t c)
 {
-    static int16_t snap[SCOPE_N] __attribute__((section(".pool")));
-    uint32_t w = scope_w, i, trig = 0;
-    int32_t cy = (int32_t)cv_h / 2, py = cy, x, peak = 1500, a = cv_h == H_GRAPH ? 46 * graph_ht / 100 : cy - 6;   /* (LARGE: the strip) */
-    for (i = 0; i < SCOPE_N; i++) {
-        snap[i] = scope_buf[(w + i) & (SCOPE_N - 1u)];
-        if (snap[i] > peak)
-            peak = snap[i];
-        else if (-snap[i] > peak)
-            peak = -snap[i];
-    }
-    for (i = 1; i < SCOPE_N - 240u; i++)
-        if (snap[i - 1] < 0 && snap[i] >= 0) {
-            trig = i;
-            break;
-        }
+    int32_t cy = (int32_t)cv_h / 2;
+    (void)c;
     cv_rect(PANEL_X0, cy, PANEL_W, 1, T_RAISE);
-    for (x = 0; x < PANEL_W; x++) {
-        int32_t y = cy - snap[trig + (uint32_t)x] * a / peak;    /* auto-scaled */
-        if (x)
-            cv_line_t(PANEL_X0 - 1 + x, py, PANEL_X0 + x, y, c, 2);
-        py = y;
-    }
+    sc_draw(0, 0, cy, cv_h == H_GRAPH ? 46 * graph_ht / 100 : cy - 6);
 }
 
 /* SONG is a playing order of the four stored project patterns. Letters match

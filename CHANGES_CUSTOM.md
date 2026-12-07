@@ -2,6 +2,24 @@
 
 ---
 
+## v1.1.9
+
+### Moving-average scope on every page
+
+**Files:** `firmware/src/ui_graph.c`
+
+The oscilloscope (HOME, EDIT, LFO and MENU > LARGE's strip) is now a colourful area chart of two moving averages of the output: a fast one (4 samples) and a slow one (24 samples), both drawn as THEME lines, centred on each point and still locked to a rising zero crossing and auto-scaled. The band between the two averages is filled TEXT. When both averages are above zero, the space from the zero line to the nearer one is filled REC; when both are below, ACCENT. Where they straddle zero the band alone is drawn. The band shows the sound's high-frequency content; the REC and ACCENT areas show the body of the wave.
+
+On the ENV pages the envelope is now an outline (THEME curve and baseline) instead of a solid REC fill, and the same chart is drawn inside it, centred and scaled to the envelope's height at each point.
+
+### DRUM lane mutes skip the sequencer's hits
+
+**Files:** `firmware/src/seq.c`, `firmware/src/eng_drum.c`
+
+Muting a DRUM lane (hold EDIT, black keys 1 to 8) used to silence the lane's audio output, which cut sounds off mid-hit and left fragments when toggled while playing. It now stops the sequencer from triggering the lane instead: a hit already sounding rings out naturally, and unmuting brings the lane back on its next step with a whole hit. The keys and MIDI still play a muted lane, so it can be played by hand while it is out of the pattern.
+
+---
+
 ## v1.1.8
 
 ### Page navigation bar on FX, SEL and EDIT

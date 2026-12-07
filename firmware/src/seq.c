@@ -1098,7 +1098,7 @@ static __attribute__((noinline)) void seq_step(track_t *t, const step_t *s, uint
         m++;
     }
     for (i = 0; i < NLANE; i++)
-        if ((s->hit >> i) & 1u) {
+        if ((s->hit >> i) & 1u && !((drum_mute[trk_index(t) % NPART] >> i) & 1u)) {   /* (a muted lane: no hit) */
             nn[m] = DRUM_LANE_NOTE[i];
             vv[m] = (uint8_t)((s->acc >> i) & 1u ? 127u : vel);
             sk |= ((skip >> (8u + i)) & 1u) << m;
