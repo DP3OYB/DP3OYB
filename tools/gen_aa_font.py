@@ -57,10 +57,10 @@ def preset(name):
                 ("M", v + "@500", 15, (32, 126), EXTRAS, 0.0, PHASES),
                 ("L", v + "@600", 28, (32, 32), [ord(c) for c in L_CHARS[1:]], 0.0, PHASES_L)]
     if name == "pixelify-sans":
-        win = "/mnt/c/Users/downe/AppData/Local/Microsoft/Windows/Fonts"
-        r = win + "/PixelifySans-Regular.ttf"
-        m = win + "/PixelifySans-Medium.ttf"
-        b = win + "/PixelifySans-Bold.ttf"
+        d = str(FONTS.parent / "assets" / "fonts")   # SIL OFL 1.1 (assets/fonts/OFL-PixelifySans.txt)
+        r = d + "/PixelifySans-Regular.ttf"
+        m = d + "/PixelifySans-Medium.ttf"
+        b = d + "/PixelifySans-Bold.ttf"
         return [("S", r, 11, (32, 126), EXTRAS, 0.0, PHASES),
                 ("M", m, 15, (32, 126), EXTRAS, 0.0, PHASES),
                 ("L", b, 28, (32, 32), [ord(c) for c in L_CHARS[1:]], 0.0, PHASES_L)]
