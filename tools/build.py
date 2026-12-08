@@ -150,7 +150,7 @@ def ldr_wrap(image):
     return ldr_head(crc16(body), 0x20, len(body), 0x41, LOADER_NAME) + body
 
 
-# The hardware layer: firmware/hal (Felucca's own, while it moves) first, then felucca-bsp (the submodule
+# The hardware layer: firmware/hal (Felucca's own, while it moves) first, then felucca-bsp (in
 # firmware/bsp, MPL-2.0): its chip layer and the FM-1's board code. A file in hal/ wins over the BSP's.
 HAL_DIRS = (FW / "hal", FW / "bsp" / "chip", FW / "bsp" / "boards" / "fm1")
 HAL_INC = [f"-I{d.relative_to(SRC)}" for d in HAL_DIRS]
@@ -394,8 +394,8 @@ def main():
     a = ap.parse_args()
     if a.gen:
         if not (FW / "engines" / "src" / "felucca_engine.h").exists():
-            raise SystemExit("firmware/engines is empty: the Felucca-Engines submodule "
-                             "(git submodule update --init, or clone with --recurse-submodules)")
+            raise SystemExit("firmware/engines is empty: the engines folder is missing from the checkout "
+                             "(clone the repository again)")
         generate()
         print(f"gen      {GEN}")
         return
@@ -407,11 +407,11 @@ def main():
         VERSION = "v" + a.release.lower()      # e.g. v1.0, v1.1-rc1
         name = f"felucca-{a.release}.fwsc"
     if not (FW / "engines" / "src" / "felucca_engine.h").exists():
-        raise SystemExit("firmware/engines is empty: the Felucca-Engines submodule "
-                         "(git submodule update --init, or clone with --recurse-submodules)")
+        raise SystemExit("firmware/engines is empty: the engines folder is missing from the checkout "
+                         "(clone the repository again)")
     if not (FW / "bsp" / "chip" / "fm1_cc.h").exists():
-        raise SystemExit("firmware/bsp is empty: the felucca-bsp submodule "
-                         "(git submodule update --init, or clone with --recurse-submodules)")
+        raise SystemExit("firmware/bsp is empty: the hardware layer folder is missing from the checkout "
+                         "(clone the repository again)")
     fm1pkg_make.SDK = a.sdk
     for rel, sha in SDK_SHA256.items():          # fail early without the SDK
         if hashlib.sha256(fm1pkg_make.sdk_file(rel)).hexdigest() != sha:

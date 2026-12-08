@@ -22,21 +22,18 @@ Four source files are ports and keep the licence of their originals:
 with `FELUCCA_ADPCM=1`, not by default). The firmware built with them is GPL-3.0-only as a whole.
 
 Six engines and the code they share are under the MIT licence, not the GPL. They are
-Hügelton Instruments' own work and live in their own repository, Felucca-Engines
-(<https://github.com/hugelton/Felucca-Engines>), included here as the git submodule
+Hügelton Instruments' own work, from their repository Felucca-Engines
+(<https://github.com/hugelton/Felucca-Engines>), included here (with this project's changes) in
 `firmware/engines/`: the ANALOG, LOFI, TRIO, WHEEL, NOISE and PHASE engines (`eng_analog.c`,
 `eng_lofi.c`, `eng_trio.c`, `eng_wheel.c`, `eng_noise.c`, `eng_phase.c`), the engine interface
 (`felucca_engine.h`), the shared DSP helpers (`dsp.c`) and the generator of their tables
 (`SPDX-License-Identifier: MIT`, `firmware/engines/LICENSE`, also
 `LICENSES/MIT-Felucca-Engines.txt`). The firmware built with them is GPL-3.0-only as a whole.
-Felucca's complete source includes that submodule: clone with `--recurse-submodules`, and
-give it along with the rest when you share the source. Each release also offers
-`felucca-X.Y.Z-source.tar.gz`, the whole source with the submodule's files in it (GitHub's
-own source archives leave the submodule empty).
+The complete source includes that folder: give it along with the rest when you share the source.
 
 The hardware layer (the chip: clock, interrupts, guards, flash, USB, the update entry, the second core, the boot
 entry and libc; and the FM-1's board code: keys, LEDs, audio, display, ADC) is felucca-bsp
-(<https://github.com/hugelton/felucca-bsp>), included as the git submodule `firmware/bsp/`, under the Mozilla
+(<https://github.com/hugelton/felucca-bsp>), included (with this project's changes) in `firmware/bsp/`, under the Mozilla
 Public License 2.0 (`SPDX-License-Identifier: MPL-2.0`, `firmware/bsp/LICENSE`, also
 `LICENSES/MPL-2.0-felucca-bsp.txt`; its authors and origins in `firmware/bsp/NOTICE`). Felucca builds
 `firmware/bsp/chip/` and `firmware/bsp/boards/fm1/` with its own code; `firmware/hal/fm1_uart.h` (GPL-3.0-only) is

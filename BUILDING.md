@@ -25,18 +25,14 @@ The FM-1 build makes three files in `build/`:
 
 ## Get the source
 
-Two parts are git submodules: six engines (`firmware/engines/`, [Felucca-Engines](https://github.com/hugelton/Felucca-Engines),
-MIT) and the hardware layer (`firmware/bsp/`, [felucca-bsp](https://github.com/hugelton/felucca-bsp), MPL-2.0), so clone
-with `--recurse-submodules`:
+Two parts started as copies of other projects and are now part of this repository as ordinary folders: six engines
+(`firmware/engines/`, from [Felucca-Engines](https://github.com/hugelton/Felucca-Engines), MIT) and the hardware layer
+(`firmware/bsp/`, from [felucca-bsp](https://github.com/hugelton/felucca-bsp), MPL-2.0). A plain clone or GitHub's
+"Download ZIP" has everything:
 
 ```
-git clone --recurse-submodules https://github.com/hugelton/Felucca.git
+git clone https://github.com/DP3OYB/DP3OYB.git
 ```
-
-In a clone made without it, run `git submodule update --init` once. GitHub's "Download ZIP" and the source archives
-it adds to a release leave `firmware/engines/` and `firmware/bsp/` empty; each release also has
-`felucca-X.Y.Z-source.tar.gz`, the whole source with the submodules' files in it. The build stops with
-"firmware/engines is empty" or "firmware/bsp is empty" when they are missing.
 
 ## Prerequisites (macOS)
 
