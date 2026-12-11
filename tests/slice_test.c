@@ -445,7 +445,7 @@ int main(int argc, char **argv)
         ok &= (v = voice_of(t, 63)) && ((uint32_t)v->s[4] & 7u) == 1u && v->ph[0] == slc_usr[0].apos[3];
         check("keys: AUTO count, an empty slot plays the sine, USR1", ok, 0);
         ok = 1;
-        song.octave = 0;
+        { uint32_t k_; for (k_ = 0; k_ < NTRK; k_++) song.octave[k_] = (int8_t)(0); }
         t->p[P_E0] = 0;
         ok &= kb_map(t, 0) == 60u && kb_map(t, 9) == 69u;
         check("keys: the lowest key is slice 0 (no scale)", ok, 0);

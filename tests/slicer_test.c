@@ -266,7 +266,8 @@ static int test_off_stut(void)
             slicer_track(t, out + f, CTL);
         for (f = 0; f + 4u * len < sizeof in / sizeof in[0]; f += 4u * len)   /* steps 1..3 of every 4 = step 0 */
             for (i = 1; i < 4u; i++) {
-                uint32_t a = f + i * len + len / 2u, b = f + len / 2u;
+                uint32_t a = f + i * len + len / 4u, b = f + len / 4u;   /* (a quarter in: inside the loop, which
+                                                * DP3OYB's half-size recording makes half the step long here) */
                 rep_n++;
                 rep_ok += abs(out[a] - in[b]) < 400;   /* (22 kHz recording, read between samples) */
             }

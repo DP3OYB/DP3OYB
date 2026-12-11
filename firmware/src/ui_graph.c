@@ -13,6 +13,7 @@
 /* the height ADSR and LFO are drawn on: 100 px, or (MENU > LARGE's strip: draw_graph) the strip's ~ 56 */
 static int32_t graph_ht = 100;
 #include "ui_fm6op.c"                                /* EDIT > OPERATOR, OP ENV, OPERATOR 2: FM6's operators (their charts below) */
+#include "ui_parts.c"                                 /* EDIT > PARTS (1.2.0): a DRUM track's sounds' DECAY TUNE LEVEL */
 
 /* the scope's chart (graph_scope; ENV's inside the envelope, graph_adsr): two centred simple moving averages of the
  * output (fast SC_FAST, slow SC_SLOW samples), triggered on a rising zero crossing, auto-scaled. Per column: the band
@@ -203,7 +204,7 @@ static int32_t bar_x(uint32_t i) { return 12 + (int32_t)(i % 16u) * 13 + (int32_
  * keys) are tinted LANE, a C row closes with a RAISE line; step lines GRID, every 4th RAISE. A note is a 9 x 3 bar in
  * its column (an accent: TEXT, the row's full height; the cursor step's notes: ACCENT), chords stacked, lane hits as
  * their notes (a RATCH step's bars in its 2..4 parts, 1 px apart); a TIE carries the bars of the note before through
- * its column; a REST is empty; a slide is a TEXT diagonal from the end of its bar into the next note (not from a
+ * its column; a REST is empty; a slide is a THEME diagonal from the end of its bar into the next note (not from a
  * RATCH step: it never slides out). Notes outside
  * the view: a 1 px mark on the edge. The cursor: a TEXT column frame; the playhead: a 1 px ACCENT line. The view
  * (proll.lo, the bottom row) fits the notes of the page, else centres on the cursor's note, and follows in steps (a
@@ -567,7 +568,7 @@ static void graph_chord(const track_t *t, uint16_t c)
     {
         int32_t ny = 8, t1 = cv_pin(&ny);           /* (squeezed under the page bar: the two moved as one line) */
         cv_text_on(14, ny, &AF_M, b, T_TEXT, T_SURF);
-        GFX_HOOK_ALIGN(0, 0, 0, ny + AF_M.asc, AL_B, "chord caption on the name's baseline");
+        GFX_HOOK_ALIGN(0, 0, 0, ny + CAP_B(M), AL_B, "chord caption on the name's baseline");
         cv_text_r(226, ny + AF_M.asc - AF_S.asc, &AF_S, cap, T_MID, T_SURF);   /* on the name's baseline */
         cv_unpin(t1);
     }
@@ -1400,6 +1401,8 @@ static uint32_t graph_signature(void)
     }
     if (pg->graph == GR_MOD)
         h ^= (mod_ui_slot + 1u) * 40503u;
+    if (pg->graph == GR_PARTS)                       /* (the sound picked, its own DECAY / TUNE, the knob turned) */
+        h = (h ^ parts_sig(t)) * 16777619u;
     if (pg->graph == GR_SLCR && t->p[P_SLCR])        /* the SLICER's step playing */
         h ^= (sl[song.sel].idx + 1u) * 2654435761u;
     if (pg->graph == GR_SLOTS) {                     /* (a checksum over each slot) */
@@ -1635,7 +1638,7 @@ static int32_t ev_value(int32_t y, const char *v, const char *unit, uint16_t fg,
     int32_t x = 226;
     GFX_HOOK_ALIGN(0, y, 0, y + 16, AL_V, "list row text centred up/down");
     if (unit && unit[0]) {
-        GFX_HOOK_ALIGN(0, 0, 0, y + LIST_TY + AF_M.asc, AL_B, "list row unit on its value's baseline");
+        GFX_HOOK_ALIGN(0, 0, 0, y + LIST_TY + CAP_B(M), AL_B, "list row unit on its value's baseline");
         x = cv_text_r(x, y + LIST_TY + AF_M.asc - AF_S.asc, &AF_S, unit, fg, bg) - 2;
     }
     return cv_text_r(x, y + LIST_TY, &AF_M, v, fg, bg);
@@ -1967,8 +1970,8 @@ static void draw_tracks(void)
 }
 /* HOME > TRACKS (1.3, Discussions #112 / #134: MENU > DISPLAY > HOME TRACKS): the four tracks as rows in the panel, one
  * under the other (29 px, 2 apart), in place of the scope; the cards above stay HOME's four (the selected track's). A row:
- * the track's cushion at the left; on its first line the engine's icon and the sound's name (MENU > LARGE: the name in M,
- * no icon), a MUTE badge at its right when muted; under it the 16 steps of the page of the track's pattern that plays
+ * the track's icon at the left; on its first line the sound's name (in S, MENU > LARGE too), the word MUTE at its
+ * right when muted; under it the 16 steps of the page of the track's pattern that plays
  * (stopped: the selected track's cursor page, the others' first): a note a bar (accented: taller, the accent), a TIE after
  * a note the bar carried on from the one before, DRUM hits a pad (two hits or more: two pads), an empty step or a REST a
  * stub (a TIE with nothing to carry: brighter); the step playing on a raised cell. LEN > 16: a pip per page right of the
@@ -2037,14 +2040,15 @@ static void home_track_row(uint32_t c)
     cv_rrect(0, 0, TR_W, TR_H, 0, bg, T_BG);
     cv_icon_on(1, (TR_H - 16) / 2, 16, trk_icon(c, 1),   /* blue bubble when selected, matching MIXER */
                lit ? T_ACCENT : sel ? T_ACCENT : mute ? T_DIM : T_MID, bg);
-    if (mute) {                                      /* MUTE: its badge at the name line's end */
-        xr -= kc_w(KC_MUTE);
-        GFX_HOOK_ALIGN(0, TR_NY(large), 0, TR_NY(large) + ch, AL_V, "tracks row badge on the name's line");
-        cv_keycap(xr, TR_NY(large) + (ch - KC_H) / 2, KC_MUTE, T_KEY, T_INK, bg);
+    (void)ch;
+    if (mute) {                                      /* MUTE: the word at the name line's end (DP3OYB: as MIXER's rows;
+                                                      * a 13 px keycap does not fit the 19 px row over the steps) */
+        xr -= text_w(&AF_S, "MUTE");
+        cv_text_on(xr, TR_NY(0) - AF_S_CAP_Y, &AF_S, "MUTE", T_DIM, bg);
         xr -= 6;
     }
-    x = 19;                                          /* no engine icon; text at same x as MIXER */
-    cv_free_text(x, TR_NY(large) - (large ? AF_M_CAP_Y : AF_S_CAP_Y), large ? &AF_M : &AF_S, b,
+    x = 19;                                          /* no engine icon; text at same x as MIXER; S in LARGE too (M runs */
+    cv_free_text(x, TR_NY(0) - AF_S_CAP_Y, &AF_S, b,  /* into the steps of the 19 px row) */
                  mute ? T_DIM : sel ? T_ACCENT : T_TEXT, bg, xr - x);
     for (i = p0; i-- > 0u;)                          /* a TIE at the page's start: carried from a note before it? */
         if (s[i].time != ST_TIE) {
@@ -2055,8 +2059,8 @@ static void home_track_row(uint32_t c)
         const step_t *st = &s[p0 + i];
         int32_t bx = tr_bx(i);
         uint16_t under = i == ph ? cp : bg;
-        if (i == ph)                                 /* the step playing: a raised cell */
-            cv_rrect(bx - 1, TR_SB - 9, TR_BW + 2, 9, 2, cp, bg);
+        if (i == ph)                                 /* the step playing: a raised cell (8 rows: clear of the name's) */
+            cv_rrect(bx - 1, TR_SB - 8, TR_BW + 2, 8, 2, cp, bg);
         if (st->time == ST_TIE && carry) {           /* carried on: joined to the bar before */
             int32_t x0 = i ? tr_bx(i - 1u) + TR_BW : bx - 2;
             cv_rect(x0, TR_SB - 5, bx + 2 - x0, 5, i == ph ? cpl : cl);
@@ -2075,8 +2079,8 @@ static void home_track_row(uint32_t c)
         } else if (st->time == ST_NOTE && st->hit) { /* DRUM hits: a pad, two for two hits or more */
             uint16_t pc = i == ph ? cpl : (st->acc & st->hit) ? ca : cn;
             cv_rrect(bx, TR_SB - 4, TR_BW, 4, 1, pc, under);
-            if (st->hit & (st->hit - 1u))
-                cv_rrect(bx, TR_SB - 9, TR_BW, 4, 1, pc, under);
+            if (st->hit & (st->hit - 1u))            /* (rows 9..11: clear of the name's) */
+                cv_rrect(bx, TR_SB - 8, TR_BW, 3, 1, pc, under);
         } else {                                     /* empty, a REST, a TIE carrying nothing */
             cv_rect(bx, TR_SB - 2, TR_BW, 2,
                     i == ph ? T_MID : st->time == ST_TIE ? T_MID : cs);
@@ -2089,20 +2093,32 @@ static void home_track_row(uint32_t c)
     tr_meter(TR_MX, TR_MY, c, arm ? T_REC : cs, T_MID, bg);
     cv_blit(3, (uint32_t)y);
 }
+/* MIXER's and TRACKS' rows (TR_H tall, TR_PITCH apart): the BG round them only, never under them (#181: a fill under
+ * a row, then the row, flashed on every redraw): the margins, the 1 px gap between two rows (LINE: its rule), the
+ * panel's rows under the last */
+static void rows_frame(void)
+{
+    uint32_t c, y, end = (uint32_t)(Y_GRAPH + (int32_t)NTRK * TR_PITCH - (TR_PITCH - TR_H));
+    lcd_fill(0, Y_GRAPH, 3, H_GRAPH, T_BG);
+    lcd_fill(3 + TR_W, Y_GRAPH, 240 - 3 - TR_W, H_GRAPH, T_BG);
+    for (c = 1; c < NTRK; c++) {
+        y = (uint32_t)(Y_GRAPH + (int32_t)c * TR_PITCH - (TR_PITCH - TR_H));
+        if (ux.style) {
+            lcd_fill(3, y, TR_W, TR_PITCH - TR_H, T_RULE);
+            GFX_HOOK_RULE(3, y, TR_W, TR_PITCH - TR_H);
+        } else {
+            lcd_fill(3, y, TR_W, TR_PITCH - TR_H, T_BG);
+        }
+    }
+    if (end < (uint32_t)(Y_GRAPH + H_GRAPH))
+        lcd_fill(3, end, TR_W, (uint32_t)(Y_GRAPH + H_GRAPH) - end, T_BG);
+}
 /* MIXER with NTRK > 4: one row per track. Left→right: icon | name | lvl bar | dB | pan | FX% | badge | EQ | meter */
 static void draw_mixer_rows(void)
 {
     uint32_t c;
     if (ui.force) {
-        /* clear the full graph area (replaces draw_gaps which is 4-column only) */
-        lcd_fill(0u, (uint32_t)Y_GRAPH, 3u, (uint32_t)H_GRAPH, T_BG);
-        lcd_fill(3u, (uint32_t)Y_GRAPH, (uint32_t)TR_W, (uint32_t)H_GRAPH, T_BG);
-        lcd_fill(3u + TR_W, (uint32_t)Y_GRAPH, 240u - 3u - TR_W, (uint32_t)H_GRAPH, T_BG);
-        for (c = 1; c < NTRK; c++) {   /* rule/gap lines between rows */
-            uint32_t gy = (uint32_t)(Y_GRAPH + (int32_t)c * TR_PITCH - 2);
-            if (ux.style) { lcd_fill(3, gy, TR_W, 1, T_RULE); GFX_HOOK_RULE(3, gy, TR_W, 1); }
-            lcd_fill(3, ux.style ? gy + 1u : gy, TR_W, ux.style ? 1u : 2u, T_BG);
-        }
+        rows_frame();
         for (c = 0; c < NTRK; c++) ts.meter[c] = 0;
     }
     for (c = 0; c < NTRK; c++) {
@@ -2116,7 +2132,8 @@ static void draw_mixer_rows(void)
         int32_t pk = t->peak, m;
         uint16_t vc = mute ? T_DIM : T_THEME;
         uint16_t bg = T_SURF;
-        uint16_t t_yellow = ux.light ? (uint16_t)0xACC0u : (uint16_t)0xFFE0u;
+        uint16_t t_yellow = palette_cur() == UI_BW_INDEX ? T_TEXT :   /* (MONO: black, white, its red and blue only) */
+                            ux.light ? (uint16_t)0xACC0u : (uint16_t)0xFFE0u;
         uint32_t sig;
         char b[16];
         t->peak = 0;
@@ -2197,9 +2214,10 @@ static void draw_mixer_rows(void)
             const char *lbl = 0;
             uint16_t lc = bg;
             if (mute)         { lbl = "MUTE"; lc = T_DIM; }
-            else if (st == 1u){ lbl = "REC";  lc = ux.light ? (uint16_t)0xA000u : (uint16_t)0xF800u; }
+            else if (st == 1u){ lbl = "REC";  lc = T_REC; }   /* (the palette's REC: MONO / a light one too) */
             else if (st == 2u){ lbl = "ARM";  lc = t_yellow; }
-            cv_free_text(168, TR_NY(0) - AF_S_CAP_Y, &AF_S, lbl ? lbl : "", lc, bg, 32);
+            if (lbl)                                  /* (none: nothing drawn; the row is drawn anew) */
+                cv_free_text(168, TR_NY(0) - AF_S_CAP_Y, &AF_S, lbl, lc, bg, 32);
         }
         /* retrig / hold indicators: custom 11x9 house icons right-justified above the bar.
          * Bit 10 = leftmost column (col 0), bit 0 = rightmost (col 10).
@@ -2227,7 +2245,7 @@ static void draw_mixer_rows(void)
                 0x421u,  /* R....R....R */
                 0x421u,  /* R....R....R */
             };
-            uint16_t rc = (uint16_t)0xFA09u;  /* #ff494a in RGB565 */
+            uint16_t rc = T_REC;              /* (the palette's REC, #ff494a on most) */
             uint32_t ri, bi;
             if (env_retrig_on(c))
                 for (ri = 0; ri < 9u; ri++)
@@ -2254,19 +2272,10 @@ static void draw_mixer_rows(void)
 static void draw_home_tracks(void)
 {
     uint32_t c;
-    if (ui.force) {                                  /* the BG round the rows only, they cover the rest (#181) */
-        lcd_fill(0, Y_GRAPH, 3, H_GRAPH, T_BG);
-        lcd_fill(3 + TR_W, Y_GRAPH, 240 - 3 - TR_W, H_GRAPH, T_BG);
+    if (ui.force) {
+        rows_frame();
         for (c = 0; c < NTRK; c++)
             ts.meter[c] = 0;
-        for (c = 1; c < NTRK; c++) {                 /* the 2 rows between two rows; LINE: a rule on the first */
-            uint32_t y = (uint32_t)(Y_GRAPH + (int32_t)c * TR_PITCH - 2);
-            if (ux.style) {
-                lcd_fill(3, y, TR_W, 1, T_RULE);
-                GFX_HOOK_RULE(3, y, TR_W, 1);
-            }
-            lcd_fill(3, ux.style ? y + 1u : y, TR_W, ux.style ? 1u : 2u, T_BG);
-        }
     }
     for (c = 0; c < NTRK; c++)
         home_track_row(c);
@@ -2828,7 +2837,8 @@ static void draw_lfo_tabs(void)
 static int nav_on(void)
 {
     uint32_t f = cur_page()->fam;
-    return !ui.home && strip_kind() == SK_NONE && (f == FAM_FX || f == FAM_SCL || f == FAM_EDIT);
+    return !ui.home && strip_kind() == SK_NONE && (f == FAM_FX || f == FAM_SCL || f == FAM_EDIT) &&
+           cur_page()->graph != GR_PARTS;            /* (PARTS: its table needs the whole panel, as the drum grid) */
 }
 static uint32_t nav_pages(const char **names, int32_t *active)
 {
@@ -3026,6 +3036,10 @@ static void draw_graph(void)
         case GR_MOD:
             cv_oy = 0;
             graph_mod(t, c);
+            break;
+        case GR_PARTS:
+            cv_oy = 0;
+            graph_parts(t, c);
             break;
         case GR_BROWSE:
             cv_oy = 0;

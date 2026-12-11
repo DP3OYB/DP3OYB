@@ -130,6 +130,7 @@ typedef struct {
     uint8_t fm6[NTRK][FM6_PACKED];             /* each track's FM6 patch, packed (eng_fm6.c) */
     uint8_t mch[NTRK];                         /* 1.5.5: MIDI IN TRACK's channels, as song.mch (PROJ_MIDI_OFF) */
     char name[PROJ_NAME_LEN];                  /* the project's name: upper-case ASCII 32..126, 0-padded; "" = none */
+    uint8_t dpt[NTRK][12];                     /* 1.2.0: each track's drum sounds' DECAY / TUNE (PROJ_DP_OFF) */
     uint32_t sum;
 } project_t;
 /* Historical FUN5/6 types are frozen, independent of today's P_COUNT/step_t. */
@@ -168,6 +169,12 @@ _Static_assert(sizeof(project_v5_t) == 3352u && sizeof(project_v6_t) == 3388u, "
  * channels make, else CH1-4), which is all a firmware before 1.5.5 reads (these bytes it never did): a TRACK project plays
  * there as that block. Every project before has them 0: channels 1..4, MIDI IN as its G_ROUTE says */
 #define PROJ_MIDI_OFF (PROJ_FM6_OFF - 3u)
+#define PROJ_MIDI2_OFF (PROJ_MIDI_OFF - 2u)            /* DP3OYB: T5 T6 CHANNEL (5 bits each); 0 in every file before */
+/* 1.2.0: EDIT > PARTS, each track's drum sounds' DECAY and TUNE (eng_drum.c drum_pt, dp_pack: 16 values of 6 bits, 0 =
+ * the kit as designed), 12 bytes a track, the 72 just before T5 T6 CHANNEL (a FUNC's; 0 in every file before, so every
+ * older project plays as it did; firmware before never reads them). The parameters a later version adds still grow
+ * from the other end: 11 spare bytes are left (one more track parameter) */
+#define PROJ_DP_OFF (PROJ_MIDI2_OFF - NTRK * 12u)
 typedef union { uint32_t align; uint8_t raw[PROJ_STORE_SIZE]; } project_store_t;
 _Static_assert(G_COUNT == 27u, "FUN7 globals retain original IDs");
 _Static_assert(sizeof(project_store_t) == 5760u && PROJ_STORE_V7 == sizeof(project_v6_t), "FUNC / FUN7 sizes");
@@ -217,8 +224,20 @@ typedef struct {                               /* format 1 (until 0.5 beta), rea
 } project_v1_t;
 _Static_assert(sizeof(project_v2_t) == 2552u && sizeof(project_v1_t) == 688u && sizeof(project_v3_t) == 2584u &&
                sizeof(project_v4_t) == 2680u, "formats 1 / 2 / 3 / 4 as they were stored");
-project_store_t proj_slot[2] __attribute__((section(".noinit")));   /* 2-slot cache; slots 2-3 always reload from flash */
-static uint8_t proj_slot_id[2] = {0, 1};                           /* which slot each proj_slot[k] is currently for */
+/* the slots' RAM copies: with the flash, two (DP3OYB: RAM; a slot not held reloads from the flash: proj_fetch); a build
+ * without the flash keeps every slot (nowhere else to keep them) */
+#if defined(FELUCCA_FLASH) && !FELUCCA_FLASH
+#define PROJ_CACHE CHAIN_SILENT
+#else
+#define PROJ_CACHE 2u                                   /* (FELUCCA_FLASH 1, or project.c alone: tests/project_test.c) */
+#endif
+#define PJC(slot) ((uint32_t)(slot) % PROJ_CACHE)           /* slot -> its cache entry */
+project_store_t proj_slot[PROJ_CACHE] __attribute__((section(".noinit")));
+static uint8_t proj_slot_id[PROJ_CACHE] = {0, 1
+#if !FELUCCA_FLASH
+                                           , 2, 3, 4
+#endif
+};                                                                 /* which slot each proj_slot[k] is currently for */
 
 static uint32_t proj_hash(const void *p, uint32_t n)   /* FNV-1a over n bytes */
 {
@@ -285,11 +304,14 @@ static void proj_trk_from_v2(proj_trk_t *d, const proj_trk_v2_t *s)
 
 /* a project written with the GM drum part as track 4 (parts 0) -> track 4 a part (see the top);
  * project_load gives it DRUM's kit (PROJ_DEF_KEEP; the SAMPLE PERC sound until 1.0.2). Idempotent */
+#define PROJ_OLD_NT 4u                           /* the formats before FUN7 (1 .. 6): 4 tracks, the drum part the 4th */
 static void proj_drums_to_part(project_t *q)
 {
-    proj_trk_t *d = &q->t[NTRK - 1u];
-    if (q->parts == NPART)
+    proj_trk_t *d = &q->t[PROJ_OLD_NT - 1u];       /* (DP3OYB: not NTRK - 1, its 6th track) */
+    if (q->parts == NPART || q->parts == PROJ_OLD_NT) {   /* (an old format's 4 parts: no drum track, as NPART was) */
+        if (q->parts != NPART) { q->parts = NPART; q->sum = proj_sum(q); }
         return;
+    }
     d->engine = ENGI_DRUM;                      /* DRUM's first kit: independent of today's power-on drum sound */
     d->preset = PROJ_DEF_KEEP;
     d->p[P_LEVEL] = (int16_t)clamp(q->g[G_DRLVL], 0, 127);   /* the drum part's level and reverb send */
@@ -390,6 +412,24 @@ static void proj_perc(project_t *q)
 }
 
 /* a format 4 project (n bytes in *v4) -> slot q as format 6 */
+/* the formats before FUN7 (1 .. 6) stored 4 tracks: DP3OYB's tracks past them (and, format 1, past its one) start
+ * as at power-on: their default engine's values and sound, no steps */
+_Static_assert(NTRK >= PROJ_OLD_NT, "old project formats: 4 tracks");
+static void proj_trk_defaults(project_t *q, uint32_t from)
+{
+    uint32_t i, k;
+    for (i = from; i < NTRK; i++) {
+        uint32_t de = trk_def_engine(i);
+        for (k = 0; k < P_COUNT; k++)
+            q->t[i].p[k] = param_desc_of(de, k)->def;
+        if (de == ENGI_DRUM) q->t[i].p[P_LEVEL] = 112;  /* DRUM: +4 dB vs other engines' -4 dB default */
+        q->t[i].engine = (uint8_t)de;
+        q->t[i].preset = PROJ_DEF_SOUND;
+        for (k = 0; k < NSTEP; k++)
+            q->t[i].step[k].time = ST_REST;
+    }
+}
+
 static int proj_from_v4(project_t *q, const project_v4_t *v4, int n)
 {
     uint32_t i;
@@ -404,8 +444,9 @@ static int proj_from_v4(project_t *q, const project_v4_t *v4, int n)
     q->sel = v4->sel;
     q->parts = v4->parts;
     q->phys = v4->phys;
-    for (i = 0; i < NTRK; i++)
+    for (i = 0; i < PROJ_OLD_NT; i++)
         proj_trk_from(&q->t[i], v4->t[i].p, PROJ_NP_V4, v4->t[i].engine, v4->t[i].preset, v4->t[i].step);
+    proj_trk_defaults(q, PROJ_OLD_NT);
     q->sum = proj_sum(q);
     proj_drums_to_part(q);
     return 1;
@@ -425,8 +466,9 @@ static int proj_from_v3(project_t *q, const project_v3_t *v3, int n)
     proj_rtype_room(q->g);
     q->sel = v3->sel;
     q->parts = v3->parts;
-    for (i = 0; i < NTRK; i++)
+    for (i = 0; i < PROJ_OLD_NT; i++)
         proj_trk_from(&q->t[i], v3->t[i].p, PROJ_NP_V3, v3->t[i].engine, v3->t[i].preset, v3->t[i].step);
+    proj_trk_defaults(q, PROJ_OLD_NT);
     q->sum = proj_sum(q);
     proj_drums_to_part(q);                     /* (a format 3 of firmware before 1.0: parts 0) */
     return 1;
@@ -444,8 +486,9 @@ static int proj_from_v2(project_t *q, const project_v2_t *v2, int n)
     q->size = sizeof *q;
     proj_g_from_v2(q->g, v2->g);
     q->sel = v2->sel;
-    for (i = 0; i < NTRK; i++)
+    for (i = 0; i < PROJ_OLD_NT; i++)
         proj_trk_from_v2(&q->t[i], &v2->t[i]);
+    proj_trk_defaults(q, PROJ_OLD_NT);
     proj_drums_to_part(q);                     /* (format 2 had the drum track: parts 0) */
     return 1;
 }
@@ -454,7 +497,6 @@ static int proj_from_v2(project_t *q, const project_v2_t *v2, int n)
  * tracks 2..4 start empty (their sounds as at power-on) */
 static int proj_from_v1(project_t *q, const project_v1_t *v1, int n)
 {
-    uint32_t i;
     if (n != (int)sizeof *v1 || v1->magic != PROJ_MAGIC_V1 || v1->size != sizeof *v1 ||
         v1->sum != proj_hash(v1, sizeof *v1 - 4u))
         return 0;
@@ -464,16 +506,7 @@ static int proj_from_v1(project_t *q, const project_v1_t *v1, int n)
     proj_g_from_v2(q->g, v1->g);
     q->parts = NPART;                          /* (format 1 had no track 4) */
     proj_trk_from_v2(&q->t[0], &v1->t);
-    for (i = 1; i < NTRK; i++) {               /* the other tracks: their defaults, no steps */
-        uint32_t k, de = trk_def_engine(i);
-        for (k = 0; k < P_COUNT; k++)
-            q->t[i].p[k] = param_desc_of(de, k)->def;
-        if (de == ENGI_DRUM) q->t[i].p[P_LEVEL] = 112;  /* DRUM: +4 dB vs other engines' -4 dB default */
-        q->t[i].engine = (uint8_t)de;
-        q->t[i].preset = PROJ_DEF_SOUND;
-        for (k = 0; k < NSTEP; k++)
-            q->t[i].step[k].time = ST_REST;
-    }
+    proj_trk_defaults(q, 1u);                  /* the other tracks: their defaults, no steps */
     q->sum = proj_sum(q);
     return 1;
 }
@@ -551,7 +584,7 @@ static int proj_import_old(project_t *q, const void *b, int n)
             memcpy(q->g, v->g, sizeof q->g);
             proj_rtype_room(q->g);
             q->sel = v->sel; q->parts = v->parts; q->phys = v->phys;
-            for (i = 0; i < NTRK; i++) {
+            for (i = 0; i < PROJ_OLD_NT; i++) {
                 int16_t def[P_COUNT];
                 if (v->t[i].engine >= NENGINES) return 0;
                 for (k = 0; k < P_COUNT; k++) def[k] = param_desc_of(v->t[i].engine, k)->def;
@@ -562,6 +595,7 @@ static int proj_import_old(project_t *q, const void *b, int n)
                     q->t[i].step[k].flags &= 3u;       /* (x1: no RATCH then) */
                 }
             }
+            proj_trk_defaults(q, PROJ_OLD_NT);
             if (bytes == sizeof *v6) q->chain = c6; else chain_defaults(&q->chain);
             q->sum = proj_sum(q); proj_drums_to_part(q); proj_phys(q);
             return 1;
@@ -599,11 +633,18 @@ static uint32_t proj_route_fallback(const uint8_t *mch)
             return 0;
     return mch[0] % 6u || mch[0] >= 16u ? 0u : mch[0] ? mch[0] / 6u + 1u : 0u;
 }
+/* T1..T4 in bits 0..19 of the 3 bytes at PROJ_MIDI_OFF, the TRACK bit 23 (as 1.5.5); T5 T6 in the 2 bytes before
+ * (bits 0..4, 5..9): DP3OYB up to 1.1.9 packed all six into the 3 bytes, T5 over the TRACK bit and T6 lost */
+_Static_assert(NTRK <= 6u, "MIDI IN TRACK: 4 + 2 channels stored");
 static void proj_midi_pack(uint8_t *b, const project_t *q)
 {
-    uint32_t k, v = 0;
-    for (k = 0; k < NTRK; k++)
-        v |= (uint32_t)(q->mch[k] < MCH_N ? q->mch[k] : 0u) << (5u * k);
+    uint32_t k, v = 0, w = 0;
+    for (k = 0; k < NTRK; k++) {
+        uint32_t f = q->mch[k] < MCH_N ? q->mch[k] : 0u;
+        if (k < 4u) v |= f << (5u * k);
+        else w |= f << (5u * (k - 4u));
+    }
+    b[PROJ_MIDI2_OFF] = (uint8_t)w; b[PROJ_MIDI2_OFF + 1u] = (uint8_t)(w >> 8);
     if (q->g[G_ROUTE] == ROUTE_TRACK) {
         int16_t r = (int16_t)proj_route_fallback(q->mch);
         memcpy(b + 8 + 2u * G_ROUTE, &r, 2);
@@ -614,8 +655,9 @@ static void proj_midi_pack(uint8_t *b, const project_t *q)
 static void proj_midi_unpack(project_t *q, const uint8_t *b)
 {
     uint32_t k, v = b[PROJ_MIDI_OFF] | (uint32_t)b[PROJ_MIDI_OFF + 1u] << 8 | (uint32_t)b[PROJ_MIDI_OFF + 2u] << 16, f;
+    uint32_t w = b[PROJ_MIDI2_OFF] | (uint32_t)b[PROJ_MIDI2_OFF + 1u] << 8;
     for (k = 0; k < NTRK; k++) {
-        f = (v >> (5u * k)) & 31u;
+        f = k < 4u ? (v >> (5u * k)) & 31u : (w >> (5u * (k - 4u))) & 31u;
         q->mch[k] = (uint8_t)(f < MCH_N ? f : 0u);
     }
     if (v >> 23)
@@ -654,10 +696,11 @@ static int proj_pack(project_store_t *out, const project_t *q)
             b[pos++] = (uint8_t)(s->probability | (r >> 1) << 7);
         }
     }
-    if (pos + sizeof q->chain + sizeof q->motion > PROJ_MIDI_OFF) return 0;
+    if (pos + sizeof q->chain + sizeof q->motion > PROJ_DP_OFF) return 0;
     memcpy(b + pos, &q->chain, sizeof q->chain); pos += sizeof q->chain;
     memcpy(b + pos, &q->motion, sizeof q->motion);
     proj_midi_pack(b, q);
+    memcpy(b + PROJ_DP_OFF, q->dpt, sizeof q->dpt);
     memcpy(b + PROJ_FM6_OFF, q->fm6, sizeof q->fm6);
     {   /* the name (0-padded; stops at the first 0) */
         char n[PROJ_NAME_LEN + 1u];
@@ -782,6 +825,8 @@ static int proj_unpack(project_t *q, const uint8_t *b, uint32_t st)
     if (!proj_motion_ids(&q->motion, np) || !chain_valid(&q->chain) || !motion_valid(&q->motion)) return 0;
     if (v10 || v10_old)
         proj_midi_unpack(q, b);                         /* (1.5.5: 0 in every FUN10 before, FUN9..FUN7 have none) */
+    if (v10)
+        memcpy(q->dpt, b + PROJ_DP_OFF, sizeof q->dpt);   /* (1.2.0: 0 in every FUNC before, the others have none) */
     for (t = 0; t < NTRK; t++) {
         if (v7)
             memcpy(q->fm6[t], FM6_INIT, FM6_PACKED);
@@ -873,9 +918,9 @@ static void proj_bound(project_t *q)
 /* slot from flash into RAM (format 7, or format 6 / 5 / 4 / 3 / 2 / 1 converted) */
 static void proj_fetch(uint32_t slot)
 {
-    project_store_t *q = &proj_slot[slot & 1u];
+    project_store_t *q = &proj_slot[PJC(slot)];
     int n;
-    proj_slot_id[slot & 1u] = (uint8_t)(slot % CHAIN_SILENT);
+    proj_slot_id[PJC(slot)] = (uint8_t)(slot % CHAIN_SILENT);
     proj_wire_gen++;
     n = st_load(OBJ_PROJECT0 + (slot % CHAIN_SILENT), &proj_wire, sizeof proj_wire);
     if (!proj_import(&proj_scratch, &proj_wire, n))
@@ -933,6 +978,7 @@ static void project_capture(project_t *p)
         p->t[i].preset = trk[i].preset;
         memcpy(p->t[i].step, trk[i].step, sizeof trk[i].step);
         fm6_pack(fm6_patch[i], p->fm6[i]);
+        dp_pack(p->dpt[i], i);                          /* (1.2.0: EDIT > PARTS' DECAY / TUNE) */
 #if FELUCCA_PLUGINS
         if (trk[i].eng_req >= ENGI_PLUG0) {
             uint32_t id = trk[i].eng_req == ENGI_UNKNOWN ? plg_track_id[i] : plg_id_of(trk[i].eng_req);
@@ -972,8 +1018,8 @@ static int project_save_as(uint32_t slot, const char *name)
         if (st_save(OBJ_PROJECT0 + (slot % CHAIN_SILENT), &proj_wire, sizeof proj_wire)) {
             ui_message("SAVE ERROR"); return 2;
         }
-        memcpy(&proj_slot[slot & 1u], &proj_wire, sizeof proj_wire);
-        proj_slot_id[slot & 1u] = (uint8_t)(slot % CHAIN_SILENT);
+        memcpy(&proj_slot[PJC(slot)], &proj_wire, sizeof proj_wire);
+        proj_slot_id[PJC(slot)] = (uint8_t)(slot % CHAIN_SILENT);
         proj_name_get(proj_name, (const uint8_t *)p->name);
         proj_cur = (uint8_t)(slot % CHAIN_SILENT);
         pat_from_set((slot % CHAIN_SILENT) + 1u);
@@ -983,8 +1029,8 @@ static int project_save_as(uint32_t slot, const char *name)
         return 0;
     }
 #endif
-    memcpy(&proj_slot[slot & 1u], &proj_wire, sizeof proj_wire);
-    proj_slot_id[slot & 1u] = (uint8_t)(slot % CHAIN_SILENT);
+    memcpy(&proj_slot[PJC(slot)], &proj_wire, sizeof proj_wire);
+    proj_slot_id[PJC(slot)] = (uint8_t)(slot % CHAIN_SILENT);
     proj_name_get(proj_name, (const uint8_t *)p->name);
     proj_cur = (uint8_t)(slot % CHAIN_SILENT);
     pat_from_set((slot % CHAIN_SILENT) + 1u);
@@ -1038,9 +1084,9 @@ static int project_info(uint32_t slot, char *b, uint16_t *len48, uint32_t *den, 
         memset(n, 0, NTRK);
     }
 #if FELUCCA_FLASH
-    if (flash_ok && proj_slot_id[slot & 1u] != (slot % CHAIN_SILENT)) proj_fetch(slot);
+    if (flash_ok && proj_slot_id[PJC(slot)] != (slot % CHAIN_SILENT)) proj_fetch(slot);
 #endif
-    if (!proj_import(&proj_scratch, &proj_slot[slot & 1u], sizeof(project_store_t)))
+    if (!proj_import(&proj_scratch, &proj_slot[PJC(slot)], sizeof(project_store_t)))
         return 0;
     proj_name_get(b, (const uint8_t *)proj_scratch.name);
     for (k = 0; len48 && k < NTRK; k++)
@@ -1061,9 +1107,9 @@ static int project_rename(uint32_t slot, const char *name)
         return 1;
     }
 #if FELUCCA_FLASH
-    if (flash_ok && proj_slot_id[slot & 1u] != (slot % CHAIN_SILENT)) proj_fetch(slot);
+    if (flash_ok && proj_slot_id[PJC(slot)] != (slot % CHAIN_SILENT)) proj_fetch(slot);
 #endif
-    if (!proj_import(p, &proj_slot[slot & 1u], sizeof(project_store_t))) {
+    if (!proj_import(p, &proj_slot[PJC(slot)], sizeof(project_store_t))) {
         ui_message("EMPTY SLOT");
         return 1;
     }
@@ -1077,8 +1123,8 @@ static int project_rename(uint32_t slot, const char *name)
         return 2;
     }
 #endif
-    memcpy(&proj_slot[slot & 1u], &proj_wire, sizeof proj_wire);
-    proj_slot_id[slot & 1u] = (uint8_t)(slot % CHAIN_SILENT);
+    memcpy(&proj_slot[PJC(slot)], &proj_wire, sizeof proj_wire);
+    proj_slot_id[PJC(slot)] = (uint8_t)(slot % CHAIN_SILENT);
     if (proj_cur == (slot % CHAIN_SILENT))
         proj_name_get(proj_name, (const uint8_t *)p->name);
 #if FELUCCA_FLASH
@@ -1111,8 +1157,8 @@ static int project_erase(uint32_t slot)
         return 2;
     }
 #endif
-    memset(&proj_slot[slot & 1u], 0, sizeof proj_slot[0]);
-    proj_slot_id[slot & 1u] = (uint8_t)slot;               /* cache now holds the (empty) erased slot */
+    memset(&proj_slot[PJC(slot)], 0, sizeof proj_slot[0]);
+    proj_slot_id[PJC(slot)] = (uint8_t)slot;               /* cache now holds the (empty) erased slot */
     if (proj_cur == slot)
         proj_cur = PROJ_NO_SLOT;
     for (k = 0; k < NTRK; k++)
@@ -1190,6 +1236,7 @@ static int project_restore_runtime(const project_t *input)
             fm6_set_patch(k, v);
             fm6_adopt(k);
         }
+        dp_unpack(k, p->dpt[k]);                        /* (1.2.0: EDIT > PARTS' DECAY / TUNE; 0: as designed) */
     }
     song.sel = (uint8_t)(p->sel < NTRK ? p->sel : 0u);
     fm1_irq_on();
@@ -1257,11 +1304,11 @@ static int project_new(void)
 static void project_load(uint32_t slot)
 {
 #if FELUCCA_FLASH
-    if (flash_ok && (proj_slot_id[slot & 1u] != (slot % CHAIN_SILENT) ||
-                     !proj_import(&proj_scratch, &proj_slot[slot & 1u], sizeof(project_store_t))))
+    if (flash_ok && (proj_slot_id[PJC(slot)] != (slot % CHAIN_SILENT) ||
+                     !proj_import(&proj_scratch, &proj_slot[PJC(slot)], sizeof(project_store_t))))
         proj_fetch(slot);
 #endif
-    if (!proj_import(&proj_scratch, &proj_slot[slot & 1u], sizeof(project_store_t))) { ui_message("EMPTY SLOT"); return; }
+    if (!proj_import(&proj_scratch, &proj_slot[PJC(slot)], sizeof(project_store_t))) { ui_message("EMPTY SLOT"); return; }
     proj_bound(&proj_scratch);                          /* a retained RAM slot of an older format: as from flash */
     if (!project_restore_runtime(&proj_scratch)) {
         proj_cur = (uint8_t)(slot % CHAIN_SILENT);
@@ -1316,7 +1363,7 @@ static void persist_boot(void)                    /* before settings_init / pane
     }
     {   /* projects: fill empty RAM slots from flash, so the slot list is right after power-on */
         uint32_t i;
-        for (i = 0; i < 2u; i++)
+        for (i = 0; i < PROJ_CACHE; i++)
             if (!proj_import(&proj_scratch, &proj_slot[i], sizeof(project_store_t)))
                 proj_fetch(i);
         for (; i < CHAIN_SILENT; i++)
@@ -1327,8 +1374,8 @@ static void persist_boot(void)                    /* before settings_init / pane
 }
 
 static int project_used(uint32_t slot) {
-    if (proj_slot_id[slot & 1u] == (slot % CHAIN_SILENT))
-        return proj_import(&proj_scratch, &proj_slot[slot & 1u], sizeof(project_store_t));
+    if (proj_slot_id[PJC(slot)] == (slot % CHAIN_SILENT))
+        return proj_import(&proj_scratch, &proj_slot[PJC(slot)], sizeof(project_store_t));
 #if FELUCCA_FLASH
     if (flash_ok) {
         int n = st_load(OBJ_PROJECT0 + (slot % CHAIN_SILENT), &proj_wire, sizeof proj_wire);
@@ -1360,13 +1407,13 @@ static uint32_t chain_prepare(void)
     for (i = 0; i < CHAIN_SILENT; i++)
         if ((used >> i) & 1u) {
             project_t *p = &proj_scratch;
-            if (proj_slot_id[i & 1u] != (i % CHAIN_SILENT)) {
+            if (proj_slot_id[PJC(i)] != (i % CHAIN_SILENT)) {
 #if FELUCCA_FLASH
                 if (flash_ok) proj_fetch(i); else
 #endif
                 return 3u + i;
             }
-            if (!proj_import(p, &proj_slot[i & 1u], sizeof(project_store_t))) return 3u + i;
+            if (!proj_import(p, &proj_slot[PJC(i)], sizeof(project_store_t))) return 3u + i;
             chain.source[i].motion = p->motion;
             /* A song keeps its current instruments. Engine-specific motion from
              * another instrument would change a kit/wave/algorithm unexpectedly. */
@@ -1431,7 +1478,7 @@ static void settings_save(void)
 
 /* The autosave (1.2, Discussion #130): the music as it is (what a project holds: every track's sound, steps, LEN DIV
  * SWING GATE, mix, the song, the automation and locks, the FM6 patches, the name) kept in its own storage object
- * (OBJ_AUTOSAVE, A/B at 0xE5000 / 0xE6000, never one of the four project slots), and put back at power-on
+ * (OBJ_AUTOSAVE, A/B at 0x97000 / 0x99000, two sectors each, never one of the project slots), and put back at power-on
  * (autosave_boot) with MENU > SYSTEM > RESTORE LAST ON (the default). Flash wear: a 4 KiB erase per write, the two
  * sectors taking turns, so a write only when
  *   - something a project holds changed since the last one (autosave_sig: a hash of those values, no copy; not the
@@ -1576,7 +1623,7 @@ static int autosave_boot(int allowed)
 }
 
 #if FELUCCA_FLASH
-_Static_assert(sizeof(project_store_t) <= ST_PROJ_PAYLOAD_MAX, "project does not fit double flash sector");
+_Static_assert(sizeof(project_store_t) <= ST_PROJ_PAYLOAD_MAX && sizeof(project_store_t) <= sizeof st_buf, "a project: two sectors, st_buf");
 _Static_assert(sizeof(persist_t) <= ST_PAYLOAD_MAX, "settings do not fit one flash sector");
 #endif
 #endif /* PROJ_HOST */

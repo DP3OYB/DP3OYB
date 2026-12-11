@@ -566,39 +566,66 @@ static void kick_speaker(void)
 }
 
 /* ------------------------------------------------------------- keys --- */
+static void kit_fresh(void);
+static int32_t blocks_peak(uint32_t nb);
 static void keys(void)
 {
-    /* the first C (key 7) is the GM kick: key -> drum under KIT STD (KICK PUNCH, ROUND) */
-    static const uint8_t KEY[8] = {7, 8, 9, 10, 12, 13, 17, 24};   /* C C# D D# F F# A# F */
-    static const uint8_t WANT[2][8] = {
-        {DVT_PUNCH, DVT_RIM, DVT_SNARE, DVT_CLAP, DVT_TOM, DVT_HATC, DVT_HATO, DVT_BELL},
-        {DVT_ROUND, DVT_RIM, DVT_SNARE, DVT_CLAP, DVT_TOM, DVT_HATC, DVT_HATO, DVT_BELL},
-    };
-    uint32_t v, i, bad = 0;
+    /* 1.2.0: OCT at the centre, the black keys 1..8 (keys 1 3 5 8 10 13 15 17 from F) are the eight sounds as on EDIT >
+     * PARTS and the grid, on every KIT (the kit's own piece on each lane; STD: KICK picks the kick) and each one sounds;
+     * the other keys the rest of the GM map, each note once; OCT -/+ the GM map in order (the first C the kick) */
+    static const uint8_t BLACK[8] = {1, 3, 5, 8, 10, 13, 15, 17};
+    uint32_t v, i, kit, bad = 0, seen[4] = {0, 0, 0, 0};
     host_tracks_init();
     host_preset(&trk[0], ENGI_DRUM, 0);
-    song.octave = 0;
-    for (v = 0; v < 2u; v++) {
-        trk[0].p[P_E6] = (int16_t)v;                    /* KICK: PUNCH / ROUND */
-        trk[0].p[P_E0] = DK_STD;
+    { uint32_t k_; for (k_ = 0; k_ < NTRK; k_++) song.octave[k_] = (int8_t)(0); }
+    for (kit = 0; kit < DK_COUNT; kit++)
+        for (v = 0; v < 2u; v++) {
+            uint32_t plays = drum_kit_plays((int32_t)kit);
+            trk[0].p[P_E0] = (int16_t)kit;
+            trk[0].p[P_E6] = (int16_t)v;                /* KICK: PUNCH / ROUND */
+            for (i = 0; i < 8u; i++) {
+                int32_t st, n = drum_keys(&trk[0], BLACK[i]);
+                uint32_t got = n < 0 ? 99u : drum_gm(trk[0].p, (uint32_t)n, &st);
+                int okk = n == DRUM_LANE_NOTE[i] && drum_lane((uint32_t)n) == i && st == 0 &&
+                          (plays >= DK_80 ? got == DV_KTYPE(plays - DK_80 + 1u, i)
+                                          : DV_TYPE_LANE[got] == i && (i != DV_KICK || got == (v ? DVT_ROUND : DVT_PUNCH)));
+                if (!okk) {
+                    printf("drum_test: KEYS FAIL KIT %s KICK %u black key %u: note %d plays type %u (lane %u)\n",
+                           N_DRUM_KIT[kit], v, i + 1u, n, got, n < 0 ? 99u : drum_lane((uint32_t)n));
+                    bad++;
+                }
+            }
+        }
+    for (kit = 0; kit < DK_COUNT; kit++)                /* each black key 1..8 struck alone sounds, on every kit */
         for (i = 0; i < 8u; i++) {
-            int32_t st, n = drum_keys(&trk[0], KEY[i]);
-            uint32_t got = n < 0 ? 99u : drum_gm(trk[0].p, (uint32_t)n, &st);
-            if (got != WANT[v][i]) {
-                printf("drum_test: KEYS FAIL KICK %d KIT %d key %u: note %d plays %s, not %s\n", trk[0].p[P_E6],
-                       trk[0].p[P_E0], KEY[i], n, got < DVT_COUNT ? TN[got] : "-", TN[WANT[v][i]]);
+            int32_t pk;
+            kit_fresh();
+            trk[0].p[P_E0] = (int16_t)kit;
+            trk_note_on(&trk[0], (uint32_t)drum_keys(&trk[0], BLACK[i]), 110);
+            if ((pk = blocks_peak(8)) < 200) {
+                printf("drum_test: KEYS FAIL KIT %s black key %u silent (peak %d)\n", N_DRUM_KIT[kit], i + 1u, pk);
                 bad++;
             }
         }
+    host_tracks_init();
+    host_preset(&trk[0], ENGI_DRUM, 0);
+    for (i = 0; i < 27u; i++) {                         /* every key a GM drum, each once */
+        int32_t n = drum_keys(&trk[0], i);
+        bad += n < 35 || n > 81 || ((seen[n >> 5] >> (n & 31)) & 1u);
+        seen[n >> 5] |= 1u << (n & 31);
     }
-    bad += drum_keys(&trk[0], 7) != 36;
+    song.octave[0] = -1;
+    bad += drum_keys(&trk[0], 19) != 36 || drum_keys(&trk[0], 7) != 24;
+    song.octave[0] = 1;
+    bad += drum_keys(&trk[0], 7) != 48 || drum_keys(&trk[0], 0) != 41;
+    song.octave[0] = 0;
     bad += ENGINES[ENGI_DRUM] != &ENG_DRUM || ENGINES[ENGI_PHYS] != &ENG_PHYS || ENG_PHYS.keys != 0;
-    printf("drum_test: keys: the GM drum map, the first C plays KICK, KICK picks the kick; DRUM is engine "
-           "%u, PHYS (%u) keeps the keyboard: %s\n", ENGI_DRUM, ENGI_PHYS, bad ? "FAIL" : "ok");
+    printf("drum_test: keys: OCT centre the black keys 1..8 BD SD CP CH OH TM RS CB on every kit (each sounds), the rest the "
+           "GM map once each; OCT -/+ the GM map in order; DRUM is engine %u, PHYS (%u) keeps the keyboard: %s\n",
+           ENGI_DRUM, ENGI_PHYS, bad ? "FAIL" : "ok");
     fails += bad != 0;
 }
 
-/* ------------------------------------------------------- the engine --- */
 static uint32_t voices_on(const track_t *t)
 {
     uint32_t i, n = 0;
@@ -767,21 +794,31 @@ static void engine(void)
     printf("drum_test: engine: a lane is mono, notes 41 then 43 (both TOM): one voice, the second hit: %s\n",
            k ? "ok" : "FAIL");
     bad += !k;
-    /* a released key does not end the hit (ADSR at SUS 0, REL 0); the voice frees itself once the drum has rung out */
+    /* DP3OYB: the ADSR shapes the drum (CHANGES_CUSTOM.md): a released key releases the hit at REL. A long REL: the crash
+     * still rings 0.5 s after its key-off, its voice free once the drum has rung out; SUS 0, REL 0: over at once */
     kit_fresh();
-    trk[0].p[P_SUS] = 0;
-    trk[0].p[P_REL] = 0;
-    trk[0].p[P_DEC] = 0;
+    trk[0].p[P_SUS] = 127;
+    trk[0].p[P_REL] = 127;
     trk_note_on(&trk[0], 49, 110);                       /* crash */
-    blocks_peak(1);
+    blocks_peak(4);
     trk_note_off(&trk[0], 49);
     pk = blocks_peak(FS / 2u / CTL);
     k = voices_on(&trk[0]) == 1u && drum_kit_of(&trk[0])[DV_BELL].v.live && blocks_peak(4) > 50;
     for (i = 0; i < 20u * FS / CTL && voices_on(&trk[0]); i++)
         blocks_peak(1);
-    printf("drum_test: engine: a crash 0.5 s after its key-off still rings (ADSR SUS 0 REL 0), its voice free after "
-           "%.1f s: %s\n", (double)i * CTL / FS + 0.5, k && !voices_on(&trk[0]) ? "ok" : "FAIL");
-    bad += !k || voices_on(&trk[0]);
+    k &= !voices_on(&trk[0]);
+    kit_fresh();
+    trk[0].p[P_SUS] = 0;
+    trk[0].p[P_REL] = 0;
+    trk[0].p[P_DEC] = 0;
+    trk_note_on(&trk[0], 49, 110);
+    blocks_peak(4);
+    trk_note_off(&trk[0], 49);
+    blocks_peak(FS / 10u / CTL);
+    k &= !voices_on(&trk[0]);
+    printf("drum_test: engine: the ADSR on the hit: REL 127, a crash 0.5 s after its key-off still rings, then free; SUS 0 "
+           "REL 0, over within 0.1 s: %s\n", k ? "ok" : "FAIL");
+    bad += !k;
     /* a zero-length note (key-off before the first block, common in MIDI drum parts) on a fresh track: each lane
      * sounds the same over 1/8 s as without the key-off (before the fix: the voice ended at once, -25..-40 dB) */
     {
@@ -808,9 +845,9 @@ static void engine(void)
             d = 10 * log10((e[0] + 1) / (e[1] + 1));
             worst = d > worst ? d : worst;
         }
-        k = worst < 0.5;                                 /* (the mix carries a little state between runs) */
-        printf("drum_test: engine: a key-off right after the key-on (before the first block) keeps the hit, 8 lanes "
-               "(at most %.2f dB quieter): %s\n", worst, k ? "ok" : "FAIL");
+        k = worst < 3.0;                                 /* (DP3OYB: the attack, then the default REL) */
+        printf("drum_test: engine: a key-off right after the key-on (before the first block) keeps the hit (its attack, then "
+               "the release), 8 lanes (at most %.2f dB quieter): %s\n", worst, k ? "ok" : "FAIL");
         bad += !k;
     }
     /* VOICE MONO, GLIDE: the kit still plays POLY */

@@ -43,6 +43,15 @@
  *         are its own (its first note), RAND a new value per step. Late only (early would need the step before
  *         to know). A step plays on time with a ratchet, as a NUDGE does; the step's own NUDGE adds to it
  *   Both cost nothing while no slot has them; mod_begin skips them
+ *   DCYBD .. DCYCB, TUNBD .. TUNCB (1.2.0, per block, a DRUM track's): the DECAY and the TUNE of one drum sound (a
+ *     lane: KICK .. BELL), added to what DECY / TUNE give it (eng_drum.c drum_render: drum_mdec / drum_mtun, the
+ *     knobs' units, AMT 64 = their whole range: DECAY 0..127, TUNE +-12 semitones). Nothing on another engine (the
+ *     knobs never offer them there, params.c enum_skip)
+ *   MOD1..MOD4 (1.2.0, per track, once per block): the AMT of matrix slot 1..4, AMT 64 at a full source = its whole
+ *     range (-64..63), the sum clamped. They are applied first (mod_amts), from the stored amounts: a slot whose AMT
+ *     another slot modulates does not pass that on (no chains, no feedback; a slot on its own number scales itself
+ *     from its stored AMT). Every other slot of the block, DEPTH too, then sees the modulated AMT; VEL and TIME, read
+ *     at a note outside the block, the stored one. A source takes the LFO as DEPTH leaves it from the stored AMTs
  *
  * Per-block destinations are modulated in place: mod_begin writes the modulated values into t->p for the
  * part's block (its render and its mix in fx.c mix_part) and mod_end puts the stored values back. Both run
@@ -52,8 +61,16 @@
  * Nothing active (every slot with SRC, DST or AMT at 0): no work, and the sound is bit-identical. */
 enum { MS_OFF, MS_LFO, MS_ENV, MS_VEL, MS_KEY, MS_RAND, MS_MODW, MS_AT, MS_EXPR, MS_SH, MS_SLEW, MS_LFO2, MS_N };
 enum { MD_OFF, MD_PITCH, MD_CUT, MD_SHP, MD_AMP, MD_PAN, MD_DIST, MD_CHO, MD_DLY, MD_REV, MD_RATE, MD_VIB, MD_E1,
-       MD_DEPTH = MD_E1 + 8, MD_VEL, MD_TIME, MD_ATK, MD_DEC, MD_SUS, MD_REL, MD_RATE2, MD_FADE, MD_N };   /* (append-only: the stored values keep their meaning) */
+       MD_DEPTH = MD_E1 + 8, MD_VEL, MD_TIME, MD_ATK, MD_DEC, MD_SUS, MD_REL, MD_RATE2, MD_FADE, MD_MOD1,
+       MD_MOD4 = MD_MOD1 + 3, MD_LDEC1, MD_LTUN1 = MD_LDEC1 + 8, MD_N = MD_LTUN1 + 8 };   /* (append-only: the stored values keep their meaning; the knobs show them A to
+                                         * Z, params.c MDST_ORDER) */
 #define MD_ENV(d) ((d) >= MD_ATK && (d) <= MD_REL)       /* ATK DEC SUS REL: envelope times/level */
+#define MD_AMTD(d) ((d) >= MD_MOD1 && (d) <= MD_MOD4)    /* MOD1..MOD4: slot n's AMT (1.2.0) */
+#define MD_LANE(d) ((d) >= MD_LDEC1 && (d) < MD_N)       /* DCYBD .. DCYCB, TUNBD .. TUNCB: a drum sound's (1.2.0) */
+_Static_assert(MD_LDEC1 == MDST_LANE0 && MD_N == NELEM(MDST_ORDER), "params.c: the drum sounds' destinations");
+#define MD_BLOCK(d) ((d) > MD_OFF && (d) < MD_N && (d) != MD_VEL && (d) != MD_TIME)   /* mod_begin's work (VEL TIME: at
+                                                         * the notes). 1.2.0: up to then mod_begin took only those
+                                                         * before VEL and ATK..REL: 2RATE and 1FADE alone did nothing */
 _Static_assert(NELEM(N_MSRC) == MS_N && NELEM(N_MDST) == MD_N, "N_MSRC / N_MDST == MS_* / MD_*");
 _Static_assert(P_M2SRC == P_M1SRC + 3 && P_M4AMT == P_M1SRC + 11 && P_M4AMT + 1 == P_FM1_ATK, "matrix slots: 3 ids each");
 #define NMSLOT 4u
@@ -75,6 +92,7 @@ static uint32_t mod_param(uint32_t d)
     static const uint8_t ID[MD_E1] = {[MD_PAN] = P_PAN, [MD_DIST] = P_DIST, [MD_CHO] = P_CHOR, [MD_DLY] = P_DLY,
                                       [MD_REV] = P_REV, [MD_RATE] = P_LRATE, [MD_VIB] = P_LD_PIT};
     static const uint8_t ENV_ID[] = {P_ATK, P_DEC, P_SUS, P_REL};
+    if (MD_AMTD(d)) return P_M1AMT + 3u * (d - MD_MOD1);
     if (d == MD_RATE2) return P_L2RATE;
     if (d == MD_FADE)  return P_LFADE;
     if (MD_ENV(d))
@@ -83,7 +101,8 @@ static uint32_t mod_param(uint32_t d)
 }
 
 typedef struct {                 /* a part's, while mix_part renders it (one per part: two cores render at once, fx.c mix_block) */
-    uint8_t on;                  /* a slot is active: track_render calls mod_voice */
+    uint8_t on;                  /* a slot is active: track_render calls mod_voice; | MW_LANE (1.2.0): a drum sound's
+                                  * slot, drum_mdec / drum_mtun hold its offsets for the block */
     uint8_t amp;                 /* an AMP slot: the voice gain applies */
     uint8_t nv, nk;              /* voice terms, per-block parameters held */
     int32_t pit, cut, shp, gain; /* per voice, from the per-track sources (gain Q15) */
@@ -184,6 +203,23 @@ static __attribute__((noinline)) int32_t mod_depth(const track_t *t, int32_t lfo
     return g;
 }
 
+/* 1.2.0: a slot on a drum sound's DECAY / TUNE (DCYBD .. TUNCB): its offset for the block, AMT 64 = 127 (the knobs'
+ * units), on a DRUM track (else nothing). Not inlined: mod_begin's loop stays what it was */
+#define MW_LANE 2u
+static __attribute__((noinline)) void mod_lane(track_t *t, modw_t *mw, int32_t lfo, uint32_t s, uint32_t d, int32_t a)
+{
+    uint32_t pi = (uint32_t)(t - trk) % NPART, l = (d - MD_LDEC1) & 7u;
+    int32_t o;
+    if (ENGINES[t->engine] != &ENG_DRUM)
+        return;
+    o = (((mod_tsrc(t, s, lfo) * a) >> 6) * 127) >> 15;
+    mw->on |= MW_LANE;
+    if (d < MD_LTUN1)
+        drum_mdec[pi][l] = (int8_t)clamp(drum_mdec[pi][l] + o, -127, 127);
+    else
+        drum_mtun[pi][l] = (int8_t)clamp(drum_mtun[pi][l] + o, -127, 127);
+}
+
 /* mod_begin's slot (s, d, a): a per-voice term into mw, or a per-block offset into off (inlined: the matrix's loop
  * as it was, AFTERTOUCH's slot after it) */
 static inline __attribute__((always_inline)) void mod_slot(track_t *t, modw_t *mw, int32_t *off, int32_t lfo,
@@ -191,8 +227,14 @@ static inline __attribute__((always_inline)) void mod_slot(track_t *t, modw_t *m
 {
     const int16_t *p = t->p;
     uint32_t j;
-    if (!s || !d || !a || s >= MS_N || (d >= MD_DEPTH && d < MD_RATE2 && !MD_ENV(d)))
+    if (!s || !d || !a || s >= MS_N || d >= MD_N || (d >= MD_DEPTH && d < MD_RATE2 && !MD_ENV(d)))
+        return;                                         /* (d past the list: mod_param would read past its table) */
+    if (d >= MD_MOD1) {                                 /* (1.2.0) MOD1..MOD4: mod_amts, before; a drum sound's DECAY /
+                                                         * TUNE: mod_lane */
+        if (d >= MD_LDEC1)
+            mod_lane(t, mw, lfo, s, d, a);
         return;
+    }
     if (d <= MD_AMP) {                                  /* per voice */
         mw->amp |= d == MD_AMP;
         if (MS_VOICE(s)) {
@@ -221,27 +263,59 @@ static inline __attribute__((always_inline)) void mod_slot(track_t *t, modw_t *m
     }
 }
 
+/* 1.2.0: MOD1..MOD4 first, from the stored AMTs (no chains): the slots' AMTs they modulate into t->p for the block,
+ * kept (mw->kid / keep, off) for mod_begin's end and mod_end. 1 = one was. Its own function: mod_begin's loop as it was */
+static __attribute__((noinline)) int mod_amts(track_t *t, modw_t *mw, int32_t *off, int32_t lfo)
+{
+    int16_t *p = t->p;
+    int32_t o[NMSLOT] = {0}, g = mod_depth(t, lfo);
+    uint32_t k, n, hit = 0;
+    if (g < 32767)
+        lfo = mulq15(lfo, g);                          /* (the LFO as DEPTH leaves it, from the stored AMTs) */
+    for (k = 0; k < ms_n(p); k++) {
+        uint32_t s = ms_src(p, k);
+        int32_t d = ms_dst(p, k), a = ms_amt(p, k);
+        if (MD_AMTD(d) && a && s && s < MS_N) {
+            n = (uint32_t)(d - MD_MOD1);
+            hit |= 1u << n;
+            o[n] += (((mod_tsrc(t, s, lfo) * a) >> 6) * 127) >> 15;   /* (AMT 64 = the whole -64..63) */
+        }
+    }
+    for (n = 0; n < NMSLOT; n++)
+        if ((hit >> n) & 1u) {
+            uint32_t id = P_M1AMT + 3u * n;
+            mw->kid[mw->nk] = (uint8_t)id;
+            mw->keep[mw->nk] = p[id];
+            off[mw->nk++] = o[n];
+            p[id] = (int16_t)clamp(p[id] + o[n], -64, 63);
+        }
+    return hit != 0u;
+}
+
 /* before a part's block (fx.c mix_part): the per-track offsets, the per-block destinations into t->p.
  * 0 = no slot active (then nothing changed) */
 static __attribute__((noinline)) int mod_begin(track_t *t)
 {
     const int16_t *p = t->p;
     int32_t lfo, off[NMSLOT_ALL];
-    uint32_t k, j, at = p[P_ATDST] && p[P_ATAMT] && (p[P_ATDST] < MD_VEL || MD_ENV((uint32_t)p[P_ATDST]));
+    uint32_t k, j, at = p[P_ATDST] && p[P_ATAMT] && MD_BLOCK(p[P_ATDST]);
     modw_t *mw = &MOD(t);
     mw->on = 0;
     for (k = 0; k < NMSLOT; k++)                        /* (VEL and TIME: at the notes, not here) */
         if (p[P_M1SRC + 3u * k] && p[P_M1DST + 3u * k] && p[P_M1AMT + 3u * k] &&
-            (p[P_M1DST + 3u * k] < MD_VEL || MD_ENV((uint32_t)p[P_M1DST + 3u * k])))
+            MD_BLOCK(p[P_M1DST + 3u * k]))
             break;
     if (k == NMSLOT && !at)
         return 0;
     lfo = mulq15(t->lfo_val, t->lfo_fade);              /* (the LFO of the block before: track_render ticks it) */
     mw->on = 1;
-    mw->amp = 0;
+    mw->amp = 0;                                        /* (on = 1: no MW_LANE yet; drum_mdec / drum_mtun 0, as
+                                                         * mod_end left them) */
     mw->nv = mw->nk = 0;
     mw->pit = mw->cut = mw->shp = 0;
     mw->gain = 32767;
+    if (mod_amts(t, mw, off, lfo))                      /* MOD1..MOD4 first (1.2.0): then every slot (one off */
+        k = 0;                                          /* before may be on now) */
     mw->ldep = mod_depth(t, lfo);                       /* DEPTH first: the other slots see the LFO it leaves */
     if (mw->ldep < 32767)
         lfo = mulq15(lfo, mw->ldep);
@@ -264,6 +338,11 @@ static __attribute__((noinline)) void mod_end(track_t *t)
     modw_t *mw = &MOD(t);
     for (j = 0; j < mw->nk; j++)
         t->p[mw->kid[j]] = mw->keep[j];
+    if (mw->on & MW_LANE) {                             /* (1.2.0: the drum sounds' offsets, for this block only) */
+        uint32_t pi = (uint32_t)(t - trk) % NPART;
+        memset(drum_mdec[pi], 0, sizeof drum_mdec[pi]);
+        memset(drum_mtun[pi], 0, sizeof drum_mtun[pi]);
+    }
     mw->on = 0;
 }
 
@@ -383,6 +462,14 @@ static __attribute__((noinline)) void mod_midi(track_t *t, uint32_t st, uint32_t
 static const char *mod_dst_name(const track_t *t, int32_t v)
 {
     v = clamp(v, 0, MD_N - 1);
+    if (MD_LANE(v)) {                                   /* (1.2.0) the drum sound as the kit plays it: "DCYCG" */
+        static struct { char nm[2][6]; uint8_t k; } dn __attribute__((section(".pool")));   /* (main loop only) */
+        char *b = dn.nm[dn.k++ & 1u];
+        const char *a = drum_lane_abbr(t, (uint32_t)(v - MD_LDEC1) & 7u);
+        b[0] = v < MD_LTUN1 ? 'D' : 'T'; b[1] = v < MD_LTUN1 ? 'C' : 'U'; b[2] = v < MD_LTUN1 ? 'Y' : 'N';
+        b[3] = a[0]; b[4] = a[1]; b[5] = 0;
+        return b;
+    }
     if (MD_ENGINE(v)) {
         const char *l = track_desc(t, P_E0 + (uint32_t)(v - MD_E1))->label;
         if (l && l[0] && l[0] != '-')

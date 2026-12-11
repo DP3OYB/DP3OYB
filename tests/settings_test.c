@@ -23,28 +23,29 @@ static void settings_save(void) {}
 #if __has_include("../firmware/src/favorites.c")
 #include "../firmware/src/favorites.c"
 #endif
+static uint8_t proj_last_slot;                  /* (project.c: DP3OYB, the last slot saved / loaded) */
 #include "../firmware/src/settings_persist.c"
 int main(void)
 {
     persist_t original = {0}, p;
     original.magic = PERSIST_MAGIC;
-    original.palette = 4; original.bold = original.lowcut = original.zoom = 1;   /* old id 4: MONO, now GREY */
+    original.palette = 4; original.bold = original.lowcut = original.zoom = 1;   /* old id 4: MONO, now UNO (DP3OYB) */
     original.panel = PANEL_DEFAULT; original.panel.enc[0] = 3;
     original.favorites.factory[8][0] = 1;
     original.favorites.user = 1u << 31; original.favorites.filter = 1;
     p = original;
     assert(settings_import(&p, sizeof p) == 1); settings_init();
-    assert(settings.palette == UI_GREY_INDEX && fx_lowcut && settings.zoom && panel.enc[0] == 3);
-    assert(p.palette == palette_to_stored(UI_GREY_INDEX));        /* migrated in place */
-    {   /* every old id maps to a palette; tagged ids round trip; anything else is GREY */
+    assert(settings.palette == 0u && !strcmp(UI_PALETTES[0].name, "UNO") && fx_lowcut && settings.zoom && panel.enc[0] == 3);
+    assert(p.palette == palette_to_stored(0u));                   /* migrated in place */
+    {   /* every old id maps to a palette; tagged ids round trip; anything else is UNO (DP3OYB: no GREY) */
         persist_t q = original;
         for (uint32_t i = 0; i < 20u; i++) assert(palette_from_stored(i) < NPALETTES);
         assert(palette_from_stored(13) == 6u && palette_from_stored(11) == 7u && palette_from_stored(19) == 7u);
         for (uint32_t i = 0; i < NPALETTES; i++) assert(palette_from_stored(palette_to_stored(i)) == i);
-        assert(palette_from_stored(40) == UI_GREY_INDEX && !palette_stored_ok(40) && palette_stored_ok(3));
-        /* 1.0.2: the old MONO keeps its id as GREY (a saved MONO looks the same); the new black and white MONO is
-         * appended, a new id */
-        assert(palette_from_stored(UI_PAL_TAG + 0u) == UI_GREY_INDEX && !strcmp(UI_PALETTES[UI_GREY_INDEX].name, "GREY"));
+        assert(palette_from_stored(40) == 0u && !palette_stored_ok(40) && palette_stored_ok(3));
+        /* DP3OYB: UNO is index 0 (the old MONO's); GREY is gone (UI_GREY_INDEX matches no palette); the black and
+         * white MONO is last */
+        assert(palette_from_stored(UI_PAL_TAG + 0u) == 0u && UI_GREY_INDEX >= NPALETTES);
         assert(UI_BW_INDEX == NPALETTES - 1u && !strcmp(UI_PALETTES[UI_BW_INDEX].name, "MONO") &&
                palette_from_stored(UI_PAL_TAG + UI_BW_INDEX) == UI_BW_INDEX && palette_stored_ok(UI_PAL_TAG + UI_BW_INDEX));
         q.palette = palette_to_stored(5);
@@ -71,12 +72,14 @@ int main(void)
     assert(!p.lowcut && p.bold == 1 && p.favorites.user == (1u << 31));   /* bold: kept as saved */
     assert(p.favorites.factory[8][0] == 1 && p.favorites.filter == 1);
     assert(p.panel.enc[0] == 3); /* saving one feature preserves the other */
+    p = original; p.magic = PERSIST_MAGIC_V4; p.last_slot = 3;   /* (DP3OYB PER5: last_slot, 4 bytes, after PER4) */
+    assert(settings_import(&p, sizeof p - 4u) == 2 && !p.last_slot && p.favorites.user == (1u << 31));
     p = original; p.magic = 0x50455233u;
-    assert(settings_import(&p, sizeof p - sizeof p.favorites) == 2);
+    assert(settings_import(&p, sizeof p - 4u - sizeof p.favorites) == 2);
     assert(p.bold == 1 && !p.favorites.user && !p.favorites.filter);
     settings_export(&p); assert(p.bold == 1); /* favorites-only preserves PER3 font */
     p = original; p.magic = 0x50455232u;
-    assert(settings_import(&p, sizeof p - sizeof p.favorites - sizeof p.bold) == 2);
+    assert(settings_import(&p, sizeof p - 4u - sizeof p.favorites - sizeof p.bold) == 2);
     assert(!p.bold && !p.favorites.user && settings.zoom && panel.enc[0] == 3);
     p = original; p.magic = 0x50455231u;
     memcpy((uint8_t *)&p + 8, &PANEL_DEFAULT, sizeof(panel_t));
@@ -148,7 +151,7 @@ int main(void)
         persist_t q;
         uint32_t b;
         p = original; p.magic = 0x50455233u;            /* PER3 (no favorites): 0 */
-        assert(settings_import(&p, sizeof p - sizeof p.favorites) == 2 && favorites.factory[15][28] == 0u);
+        assert(settings_import(&p, sizeof p - 4u - sizeof p.favorites) == 2 && favorites.factory[15][28] == 0u);
         for (b = 0; b < 256u; b++) {
             uint32_t f, want = b;
             for (f = 0; f < 3u; f++)
@@ -164,7 +167,7 @@ int main(void)
          * older record = ON; set = OFF, kept as saved with the other flags */
         persist_t q;
         p = original; p.magic = 0x50455233u;
-        assert(settings_import(&p, sizeof p - sizeof p.favorites) == 2 && !(favorites.factory[15][30] & 128u));
+        assert(settings_import(&p, sizeof p - 4u - sizeof p.favorites) == 2 && !(favorites.factory[15][30] & 128u));
         p = original; p.favorites.factory[15][30] = 128u | 64u | 1u;
         assert(settings_import(&p, sizeof p) == 1 && favorites.factory[15][30] == (128u | 64u | 1u));
         q = p; settings_export(&q); assert(q.favorites.factory[15][30] == (128u | 64u | 1u));
@@ -176,7 +179,7 @@ int main(void)
         persist_t q;
         uint32_t i;
         p = original; p.magic = 0x50455233u;
-        assert(settings_import(&p, sizeof p - sizeof p.favorites) == 2);
+        assert(settings_import(&p, sizeof p - 4u - sizeof p.favorites) == 2);
         for (i = 14; i < 24u; i++) assert(favorites.factory[15][i] == 0u);
         p = original;
         for (i = 14; i < 24u; i++) p.favorites.factory[15][i] = (uint8_t)(i * 37u + 5u);
@@ -194,7 +197,7 @@ int main(void)
         persist_t q;
         uint32_t i;
         p = original; p.magic = 0x50455233u;
-        assert(settings_import(&p, sizeof p - sizeof p.favorites) == 2);
+        assert(settings_import(&p, sizeof p - 4u - sizeof p.favorites) == 2);
         for (i = 0; i < 32u; i++) assert(favorites.factory[14][i] == 0u);
         p = original;
         for (i = 0; i < 32u; i++) p.favorites.factory[14][i] = (uint8_t)(i * 29u + 3u);

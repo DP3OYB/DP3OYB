@@ -46,9 +46,11 @@ static int lfo(void)
     double worst = 0;
     ui_power_on();
     t = &trk[0];
-    bad += check("LFO 2 defaults: SYNC OFF, TRIG NOTE, POL BI (as before 1.2); QUANTIZE ON",
-                 !TP[P_LSYNC].def && !TP[P_LTRIG].def && !TP[P_LPOL].def && TP[P_SQNT].def == 1 && !t->p[P_LSYNC] &&
-                 !t->p[P_LTRIG] && !t->p[P_LPOL] && t->p[P_SQNT] == 1);
+    bad += check("LFO defaults: SYNC OFF, TRIG NOTE, POL UNI (DP3OYB); QUANTIZE ON",
+                 !TP[P_LSYNC].def && !TP[P_LTRIG].def && TP[P_LPOL].def == 1 && TP[P_SQNT].def == 1 && !t->p[P_LSYNC] &&
+                 !t->p[P_LTRIG] && t->p[P_LPOL] == 1 && t->p[P_SQNT] == 1);
+    t->p[P_LPOL] = 0;                                /* (BI: the wave's value as it is) */
+    t->p[P_LWAVE] = 0;                               /* (SINE; DP3OYB's default wave is another) */
     for (i = 0; i < 128u; i += 7u) {                 /* SYNC OFF: RATE's table, the value as before */
         uint32_t ph = 0x12345678u;
         t->p[P_LRATE] = (int16_t)i;
@@ -155,18 +157,26 @@ static int lfo(void)
         t->p[P_M1SRC] = t->p[P_M1DST] = t->p[P_M1AMT] = 0;
         t->p[P_LPOL] = 0;
     }
-    bad += check("LFO 2 is no automation (motion_param), its page SYNC TRIG POL after LFO (LFO's family)",
-                 !motion_param(P_LSYNC) && !motion_param(P_LTRIG) && !motion_param(P_LPOL) && !motion_param(P_SQNT) &&
-                 motion_param(P_LN7) && motion_param(P_E0) && PAGES[3].id[0] == P_LSYNC && !strcmp(PAGES[3].title, "LFO 2") &&
-                 PAGES[3].fam == FAM_LFO && PAGES[2].graph == GR_LFO && !strcmp(PAGES[4].title, "LFO DEST"));
-    go_page(GR_LFO);
-    ui.page++;                                       /* LFO 2 */
-    page_entered();
-    frame();
-    turn(EN_K1, 3);
-    turn(EN_K3, 1);
-    bad += check("  LFO 2's knobs: SYNC (4BAR 2BAR 1/1 ..), POL", t->p[P_LSYNC] == 3 && t->p[P_LPOL] == 1 &&
-                 !strcmp(N_LSYNC[3], "1/1"));
+    {   /* DP3OYB: LFO's page (1LFO: RATE WAVE POL PHASE) and TRIGS (SYNC TRIG, LFO 2's SYNC TRIG), LFO's family */
+        uint32_t tg;
+        for (tg = 0; tg < NPAGES && strcmp(PAGES[tg].title, "TRIGS"); tg++)
+            ;
+        bad += check("SYNC / TRIG / POL are no automation (motion_param); POL on 1LFO, SYNC TRIG on TRIGS (LFO's family)",
+                     !motion_param(P_LSYNC) && !motion_param(P_LTRIG) && !motion_param(P_LPOL) && !motion_param(P_SQNT) &&
+                     motion_param(P_LN7) && motion_param(P_E0) && PAGES[2].graph == GR_LFO && PAGES[2].id[2] == P_LPOL &&
+                     !strcmp(PAGES[2].title, "1LFO") && tg < NPAGES && PAGES[tg].fam == FAM_LFO &&
+                     PAGES[tg].id[0] == P_LSYNC && PAGES[tg].id[1] == P_LTRIG);
+        go_page(GR_LFO);
+        page_entered();
+        frame();
+        turn(EN_K3, -1);                             /* POL: UNI -> BI */
+        ui.page = (uint8_t)tg;
+        page_entered();
+        frame();
+        turn(EN_K1, 3);
+        bad += check("  the knobs: SYNC (4BAR 2BAR 1/1 ..) on TRIGS, POL on 1LFO", t->p[P_LSYNC] == 3 && t->p[P_LPOL] == 0 &&
+                     !strcmp(N_LSYNC[3], "1/1"));
+    }
     return bad;
 }
 
@@ -489,14 +499,14 @@ static int formats(void)
         motion_set_event(&trk[i % 4u], (i / 4u) % NSTEP, i / 4u < NSTEP ? P_REV : P_PAN, (int16_t)(i / 4u < NSTEP ? i / 4u : -(int32_t)(i % 60u)));
     motion_set_lock(&trk[2], 9, P_E0 + 3, 7);
     project_capture(&a);
-    ok = motion.count == MOTION_MAX && proj_pack(&st, &a) && ((uint32_t *)st.raw)[0] == 0x46554E41u &&
-         ((uint32_t *)st.raw)[1] == 3840u && st.raw[66] == P_COUNT && proj_import(&b, &st, sizeof st) && !memcmp(&a, &b, sizeof a);
+    ok = motion.count == MOTION_MAX && proj_pack(&st, &a) && ((uint32_t *)st.raw)[0] == PROJ_MAGIC &&   /* (DP3OYB: FUNC) */
+         ((uint32_t *)st.raw)[1] == 5760u && st.raw[66] == P_COUNT && proj_import(&b, &st, sizeof st) && !memcmp(&a, &b, sizeof a);
     ok &= step_nudge(&b.t[0].step[0]) == -8 && step_nudge(&b.t[0].step[1]) == 7 && step_nudge(&b.t[0].step[2]) == -1 &&
           step_ratchet(&b.t[0].step[3]) == 4u && step_nudge(&b.t[0].step[3]) == 1 && step_chance(&b.t[0].step[3]) == 33u;
     ok &= b.t[0].p[P_LSYNC] == 8 && b.t[0].p[P_LTRIG] == 1 && b.t[0].p[P_LPOL] == 1 && b.t[0].p[P_SQNT] == 0;
     ok &= !(st.raw[68u + P_COUNT + 2u] & 0x80u) && (st.raw[68u + P_COUNT + 2u + 3u] & 0x80u) &&   /* -8: bit 3 only */
           (st.raw[68u + P_COUNT + 2u + 9u] & 0x80u) && !(st.raw[68u + P_COUNT + 2u + 12u] & 0x80u);   /* +7: bits 0..2 */
-    bad += check("FUN10 round trip: 3840 bytes, nudges (bit 7 of the note bytes), 128 records, LFO 2, QUANTIZE", ok);
+    bad += check("FUNC round trip: 5760 bytes, nudges (bit 7 of the note bytes), 128 records, LFO 2, QUANTIZE", ok);
     /* a FUN10 of a 1.2 build before SPREAD (#148): 103 parameters (no P_SPRD, nor 1.5's); one of 1.2 .. 1.4: 104 (no
      * INSERT, filter TYPE, ENV SYNC: 1.5). Their engine values and their motion (the lock on E3) as many ids lower. They
      * load by count: SPREAD 0, the INSERT OFF (its defaults), TYPE LP, ENV SYNC OFF, the rest as written */
@@ -540,15 +550,16 @@ static int formats(void)
         c.chain.count = CHAIN_ROWS;
         for (i = 0; i < CHAIN_ROWS; i++)
             c.chain.row[i] = (chain_row_t){{(uint8_t)(i % 5u), (uint8_t)((i + 1u) % 5u), (uint8_t)((i + 2u) % 5u),
-                                            (uint8_t)((i * 3u) % 5u)}, (uint8_t)(1u + i)};
+                                            (uint8_t)((i * 3u) % 5u), (uint8_t)((i + 3u) % 6u), (uint8_t)((i + 4u) % 6u)},
+                                           (uint8_t)(1u + i)};   /* (DP3OYB: 6 lanes, 7 bytes a row) */
         c.sum = proj_sum(&c);
         ok = proj_pack(&st, &c) && proj_import(&d, &st, sizeof st) && !memcmp(&c, &d, sizeof c) && st.raw[at] == CHAIN_ROWS &&
-             st.raw[at + 4u] == 0 && st.raw[at + 5u] == 1 && st.raw[at + 6u] == 2 && st.raw[at + 7u] == 0 && st.raw[at + 8u] == 1 &&
-             st.raw[at + 4u + 5u * 15u + 4u] == 16;
-        c.chain.row[3].slot[2] = 5;                   /* past "-": refused (pack and load) */
+             st.raw[at + 4u] == 0 && st.raw[at + 5u] == 1 && st.raw[at + 6u] == 2 && st.raw[at + 7u] == 0 && st.raw[at + 8u] == 3 &&
+             st.raw[at + 9u] == 4 && st.raw[at + 10u] == 1 && st.raw[at + 4u + 7u * 15u + 6u] == 16;
+        c.chain.row[3].slot[2] = CHAIN_SILENT + 1u;   /* past "-": refused (pack and load) */
         c.sum = proj_sum(&c);
         ok &= !proj_pack(&st, &c);
-        bad += check("FUN10 round trip: 16 sections, a slot per track (A..D, -), the bytes in place", ok);
+        bad += check("FUNC round trip: 16 sections, a slot per track (A..E, -), the bytes in place", ok);
     }
     project_save(2);
     motion_clear(t); t->p[P_SQNT] = 1; step_set_nudge(&t->step[1], 0);
@@ -575,60 +586,25 @@ static int formats(void)
     a.chain.count = 3;
     a.chain.row[0] = chain_row_of(0, 4); a.chain.row[1] = chain_row_of(3, 16); a.chain.row[2] = chain_row_of(1, 1);
     a.sum = proj_sum(&a);
-    ok = old_pack(v9, &a, OLD_FUN9, 99u) == sizeof v9 && proj_import(&b, v9, sizeof v9) && !memcmp(&a, &b, sizeof a);
-    bad += check("FUN9 (1.1, 64 records of 4 bytes): exactly the project (LFO 2 / QUANTIZE defaults, nudges 0)", ok);
+    /* DP3OYB (6 tracks) reads none of Felucca's 4-track packed formats: refused, also in a retained (longer) slot; the
+     * music as it was */
     {
-        uint8_t c9[3648];
-        uint32_t sum, at = 68u + NTRK * (99u + 2u + NSTEP * 9u);
-        ok = b.chain.count == 3u && !memcmp(&b.chain.row[1], &(chain_row_t){{3, 3, 3, 3}, 16}, sizeof(chain_row_t)) &&
-             v9[at] == 3 && v9[at + 4u] == 0 && v9[at + 5u] == 4 && v9[at + 6u] == 3 && v9[at + 7u] == 16;
-        memcpy(c9, v9, sizeof c9);
-        c9[at + 6u] = 4;                              /* a row on slot 4: never in a FUN9 */
-        sum = proj_hash(c9, 3644u); memcpy(c9 + 3644u, &sum, 4);
-        ok &= !proj_import(&b, c9, sizeof c9);
-        bad += check("  its song: rows {slot, repeat} load as sections with the four tracks on the row's slot; slot 4 refused", ok);
-        proj_import(&b, v9, sizeof v9);
-    }
-    {
-        uint8_t c9[3648];
-        uint32_t sum, mo = 68u + NTRK * (99u + 2u + NSTEP * 9u) + sizeof(chain_v9_t);
-        memcpy(c9, v9, sizeof c9);
-        c9[mo] = 65;                                  /* 65 records: never in a FUN9 */
-        sum = proj_hash(c9, 3644u); memcpy(c9 + 3644u, &sum, 4);
-        ok = !proj_import(&b, c9, sizeof c9);
-        memcpy(c9, v9, sizeof c9);
-        c9[mo + 4u + 4u * 7u + 2u] = 0x00; c9[mo + 4u + 4u * 7u + 3u] = 0x01;   /* a value of 256 */
-        sum = proj_hash(c9, 3644u); memcpy(c9 + 3644u, &sum, 4);
-        ok &= !proj_import(&b, c9, sizeof c9);
-        memcpy(c9, v9, sizeof c9);
-        c9[68u + 99u + 2u] |= 0x80u;                  /* a note byte above 127 (a FUN10's nudge bit) */
-        sum = proj_hash(c9, 3644u); memcpy(c9 + 3644u, &sum, 4);
-        ok &= !proj_import(&b, c9, sizeof c9);
-        bad += check("  a FUN9 claiming 65 records, a value out of -64..127 or a note byte above 127: refused", ok);
-    }
-    for (k = 0; k < NTRK; k++)                       /* (FUN8 / FUN7: no lane levels, no locks then) */
-        for (i = P_LN0; i <= P_LN7; i++)
-            a.t[k].p[i] = 127;
-    a.motion.event[9].param &= 0x7Fu;
-    a.sum = proj_sum(&a);
-    ok = old_pack(v8, &a, OLD_FUN8, 91u) == sizeof v8 && proj_import(&b, v8, sizeof v8) && !memcmp(&a, &b, sizeof a);
-    bad += check("FUN8 (1.0.x, 91 parameters): exactly the project", ok);
-    for (k = 0; k < NTRK; k++)
-        memcpy(a.fm6[k], FM6_INIT, FM6_PACKED);
-    a.g[G_RTYPE] = 1;                                /* (a FUN7 knew ROOM and SPRING: above, the old drum channel) */
-    a.sum = proj_sum(&a);
-    ok = old_pack(v7, &a, OLD_FUN7, 91u) == sizeof v7 && proj_import(&b, v7, sizeof v7) && !memcmp(&a, &b, sizeof a);
-    bad += check("FUN7 (91 parameters): exactly the project, the init patches", ok);
-    for (i = 0; i < 2u; i++) {                        /* a retained slot of 3840 holding the older records */
         static project_store_t slot;
-        memset(&slot, 0xA5, sizeof slot);
-        memcpy(slot.raw, i ? v8 : v9, i ? sizeof v8 : sizeof v9);
-        ok = proj_import(&b, &slot, sizeof slot) && b.motion.count == 64u;
-        bad += check(i ? "  a retained (longer) slot holding a FUN8: loads" : "  a retained (longer) slot holding a FUN9: loads", ok);
+        project_capture(&b);
+        ok = old_pack(v9, &a, OLD_FUN9, 99u) == sizeof v9 && !proj_import(&b, v9, sizeof v9);
+        bad += check("a 4-track FUN9 (1.1): refused", ok);
+        ok = old_pack(v8, &a, OLD_FUN8, 91u) == sizeof v8 && !proj_import(&b, v8, sizeof v8);
+        bad += check("a 4-track FUN8 (1.0.x): refused", ok);
+        ok = old_pack(v7, &a, OLD_FUN7, 91u) == sizeof v7 && !proj_import(&b, v7, sizeof v7);
+        bad += check("a 4-track FUN7: refused", ok);
+        for (i = 0; i < 2u; i++) {
+            memset(&slot, 0xA5, sizeof slot);
+            memcpy(slot.raw, i ? v8 : v9, i ? sizeof v8 : sizeof v9);
+            bad += check(i ? "  in a retained (longer) slot, a FUN8: refused" : "  in a retained (longer) slot, a FUN9: refused",
+                         !proj_import(&b, &slot, sizeof slot));
+        }
+        (void)k;
     }
-    project_restore_runtime(&b);
-    bad += check("  restored: QUANTIZE ON, LFO 2 off, every step's nudge 0, the 64 records", trk[0].p[P_SQNT] == 1 &&
-                 !trk[0].p[P_LSYNC] && !step_nudge(&trk[0].step[1]) && motion.count == 64u && motion.event[7].value == -40);
 
     /* user presets: a record of 103 round trips; one of 99 (1.1) gets the four at their defaults; a pattern keeps no
      * nudge (bit 4 of its flags is the tie) */
@@ -648,7 +624,8 @@ static int formats(void)
         r.np = 99;                                    /* as 1.1 stored it: the engine's 8 after its 91 */
         for (i = 0; i < 8u; i++) up_set_value(&r, 91u + i, (int16_t)(10 + i));
         up_params(&r, v, def);
-        ok &= v[P_LSYNC] == 0 && v[P_LPOL] == 0 && v[P_SQNT] == 1 && v[P_E0] == 10 && v[P_E7] == 17 && v[P_LN7] == t->p[P_LN7];
+        ok &= v[P_LSYNC] == 0 && v[P_LPOL] == TP[P_LPOL].def && v[P_SQNT] == 1 && v[P_E0] == 10 && v[P_E7] == 17 &&
+              v[P_LN7] == t->p[P_LN7];   /* (POL: the default, UNI in DP3OYB) */
         r.np = 103;                                   /* a 1.2 build before SPREAD: its 95, then the engine's 8 */
         for (i = 0; i < 95u; i++) up_set_value(&r, i, t->p[i]);
         for (i = 0; i < 8u; i++) up_set_value(&r, 95u + i, (int16_t)(20 + i));
@@ -681,11 +658,12 @@ static int midi_track_fmt(void)
     memset(song.mch, 0, sizeof song.mch);
     song.g[G_ROUTE] = 0;
     project_capture(&a);
-    ok = proj_pack(&st, &a) && PROJ_MIDI_OFF == PROJ_FM6_OFF - 3u && end <= PROJ_MIDI_OFF && PROJ_FM6_OFF - end == 4u;
+    ok = proj_pack(&st, &a) && PROJ_MIDI_OFF == PROJ_FM6_OFF - 3u && PROJ_MIDI2_OFF == PROJ_MIDI_OFF - 2u &&
+         end <= PROJ_MIDI2_OFF;                          /* (DP3OYB: T5 T6 in the 2 bytes before) */
     for (i = end; i < PROJ_FM6_OFF; i++)
         ok &= st.raw[i] == 0u;
     ok &= proj_import(&b, &st, sizeof st) && !memcmp(&a, &b, sizeof a) && !b.mch[0] && !b.mch[3] && !b.g[G_ROUTE];
-    bad += check("MIDI IN TRACK (1.5.5): CH1-4 and the default channels pack as before (the 4 spare bytes all 0)", ok);
+    bad += check("MIDI IN TRACK (1.5.5): CH1-6 and the default channels pack as before (the spare bytes all 0)", ok);
 
     song.g[G_ROUTE] = ROUTE_TRACK;
     mch_set(0, 9); mch_set(1, 1); mch_set(2, MCH_OMNI); mch_set(3, MCH_OFF);
@@ -695,10 +673,31 @@ static int midi_track_fmt(void)
     memcpy(&r, st.raw + 8u + 2u * G_ROUTE, 2);
     ok &= r == 0 && st.raw[PROJ_MIDI_OFF] == 9u && st.raw[PROJ_MIDI_OFF + 1u] == (uint8_t)(MCH_OMNI << 2 | (MCH_OFF & 1u) << 7) &&
           st.raw[PROJ_MIDI_OFF + 2u] == (uint8_t)(0x80u | MCH_OFF >> 1) &&
-          (st.raw[PROJ_MIDI_OFF + 2u] & 0x70u) == 0u;
+          (st.raw[PROJ_MIDI_OFF + 2u] & 0x70u) == 0u && !st.raw[PROJ_MIDI2_OFF] && !st.raw[PROJ_MIDI2_OFF + 1u];
     ok &= proj_import(&b, &st, sizeof st) && !memcmp(&a, &b, sizeof a);
-    bad += check("  TRACK, T1 10 / T2 2 / T3 OMNI / T4 OFF: round trip; G_ROUTE stored CH1-4, the channels and bit 23 in the "
+    bad += check("  TRACK, T1 10 / T2 2 / T3 OMNI / T4 OFF: round trip; G_ROUTE stored CH1-6, the channels and bit 23 in the "
                  "3 bytes", ok);
+    {   /* DP3OYB: T5 / T6 in their own 2 bytes; a T5 channel above 8 never sets the TRACK bit (it did, packed over it) */
+        uint8_t m5 = 12u;                             /* (channel 13) */
+        song.g[G_ROUTE] = 0;
+        mch_set(4, m5); mch_set(5, MCH_OFF);
+        project_capture(&a);
+        ok = proj_pack(&st, &a) && !(st.raw[PROJ_MIDI_OFF + 2u] & 0x80u) && (st.raw[PROJ_MIDI_OFF + 2u] & 0x70u) == 0u &&
+             (st.raw[PROJ_MIDI2_OFF] | st.raw[PROJ_MIDI2_OFF + 1u] << 8) == (uint32_t)(a.mch[4] | a.mch[5] << 5) &&
+             proj_import(&b, &st, sizeof st) && !memcmp(&a, &b, sizeof a) && b.g[G_ROUTE] == 0 &&
+             b.mch[4] == a.mch[4] && b.mch[5] == a.mch[5];
+        memset(st.raw + PROJ_MIDI2_OFF, 0, 2);       /* a file before: T5 T6 their own channels */
+        i = proj_hash(st.raw, PROJ_STORE_SIZE - 4u);
+        memcpy(st.raw + PROJ_STORE_SIZE - 4u, &i, 4);
+        ok &= proj_import(&b, &st, sizeof st) && !b.mch[4] && !b.mch[5] && b.mch[0] == a.mch[0];
+        bad += check("  T5 13 / T6 OFF: round trip in their own 2 bytes, no TRACK bit; a file before: T5 T6 their own channels",
+                     ok);
+        mch_set(4, 4); mch_set(5, 5);                 /* (back to their own) */
+        song.g[G_ROUTE] = ROUTE_TRACK;
+        mch_set(0, 9); mch_set(1, 1); mch_set(2, MCH_OMNI); mch_set(3, MCH_OFF);
+        project_capture(&a);
+        proj_pack(&st, &a);
+    }
     old = st;                                            /* firmware before 1.5.5: these bytes unread, G_ROUTE CH1-4 */
     memset(old.raw + PROJ_MIDI_OFF, 0, 3);
     i = proj_hash(old.raw, PROJ_STORE_SIZE - 4u);
@@ -706,30 +705,25 @@ static int midi_track_fmt(void)
     ok = proj_import(&b, &old, sizeof old) && b.g[G_ROUTE] == 0 && !b.mch[0] && !b.mch[1] && !b.mch[2] && !b.mch[3];
     bad += check("  .. as 1.5.1 reads it (the 3 bytes ignored): MIDI IN CH1-4", ok);
 
-    mch_set(0, 4); mch_set(1, 5); mch_set(2, 6); mch_set(3, 7);   /* channels 5..8 in order: CH5-8 the fallback */
+    for (i = 0; i < NTRK; i++) mch_set(i, 6u + i);   /* channels 7..12 in order: CH7-12 the fallback (DP3OYB) */
     project_capture(&a);
     ok = proj_pack(&st, &a);
     memcpy(&r, st.raw + 8u + 2u * G_ROUTE, 2);
     ok &= r == 2 && proj_import(&b, &st, sizeof st) && b.g[G_ROUTE] == ROUTE_TRACK && !memcmp(&a, &b, sizeof a);
-    mch_set(0, 12); mch_set(1, 13); mch_set(2, 14); mch_set(3, 15);
-    project_capture(&a);
-    ok &= proj_pack(&st, &a);
-    memcpy(&r, st.raw + 8u + 2u * G_ROUTE, 2);
-    ok &= r == 4;
     mch_set(3, 3);
     project_capture(&a);
     ok &= proj_pack(&st, &a);
     memcpy(&r, st.raw + 8u + 2u * G_ROUTE, 2);
     ok &= r == 0;
-    bad += check("  TRACK on channels 5..8 / 13..16 in order is stored as CH5-8 / CH13-16 (what 1.5.1 then plays), else CH1-4",
-                 ok);
+    bad += check("  TRACK on channels 7..12 in order is stored as CH7-12, else CH1-6", ok);
+    for (i = 0; i < NTRK; i++) mch_set(i, i);
 
-    song.g[G_ROUTE] = 3;                                 /* CH9-12, channels set: kept for TRACK, no bit */
+    song.g[G_ROUTE] = 2;                                 /* CH7-12, channels set: kept for TRACK, no bit */
     mch_set(0, 9); mch_set(1, 9); mch_set(2, MCH_OFF); mch_set(3, 0);
     project_capture(&a);
     ok = proj_pack(&st, &a) && !(st.raw[PROJ_MIDI_OFF + 2u] & 0x80u);
     memcpy(&r, st.raw + 8u + 2u * G_ROUTE, 2);
-    ok &= r == 3 && proj_import(&b, &st, sizeof st) && !memcmp(&a, &b, sizeof a) && b.g[G_ROUTE] == 3;
+    ok &= r == 2 && proj_import(&b, &st, sizeof st) && !memcmp(&a, &b, sizeof a) && b.g[G_ROUTE] == 2;
     st.raw[PROJ_MIDI_OFF] |= 31u;                        /* a field past OFF: read as 0 (the track's own channel) */
     i = proj_hash(st.raw, PROJ_STORE_SIZE - 4u);
     memcpy(st.raw + PROJ_STORE_SIZE - 4u, &i, 4);

@@ -83,17 +83,18 @@ static uint32_t up_gen;                      /* bumped on every user bank change
 #define PREF_SEL_PAGE (0x10u << 16)
 #define PREF_WAKE_PANEL (0x20u << 16)
 #define PREF_SEL_HI (0x40u << 16)
-#define PREF_CPU2_ON (0x80u << 16)              /* MENU > SYSTEM > 2ND CORE ON (BETA): the second core from the next
-                                                 * power-on (main.c); clear = OFF, one core as 1.6 (every older setting:
-                                                 * 1.6 never set bit 7). It turns itself OFF when core 1 misreads
-                                                 * (bsp/chip/fm1_cpu1.h). (The 1.6.1 dual-core beta build had it the other
-                                                 * way round, 0 AUTO / 1 OFF) */
+#define PREF_CPU2_OFF (0x80u << 16)             /* MENU > SYSTEM > 2ND CORE OFF: set = one core as 1.6; clear (1.2.0: the
+                                                 * default, every older setting too) = ON, the second core from the next
+                                                 * power-on (main.c). It turns itself OFF (sets the bit) when core 1
+                                                 * misreads (bsp/chip/fm1_cpu1.h). The menu and the editor still show
+                                                 * 0 OFF / 1 ON (menu_items.c menu_get / menu_put invert it) */
+#define cpu2_on() (!(ui_prefs2 & (PREF_CPU2_OFF >> 16)))
 /* MENU > CONTROL > SELECT: 0 BPM, 1 PAGE (1.5.5, #188), 2 MODW, 3 VEL (1.5.6, #84: ui_input.c sel_play), bit 4 and bit 6 of
  * ui_prefs2 (0 in every older setting = BPM; 1.5.5's PAGE keeps its bit; firmware before 1.5.6 reads MODW as BPM and
  * VEL as PAGE (its bit 4), before 1.5.5 both as BPM) */
 enum { SEL_BPM, SEL_PAGE, SEL_MODW, SEL_VEL, SEL_N };
 static uint32_t sel_mode(void) { return ((ui_prefs2 >> 4) & 1u) | ((ui_prefs2 >> 5) & 2u); }
-/* 1.3 (Discussions #112, #134): MENU > DISPLAY > HOME, what the HOME page shows under its four cards: 0 SCOPE (the
+/* 1.3 (Discussions #112, #134): MENU > DISPLAY > HOME, what the HOME page shows under its four cards: (DP3OYB)
  * the track rows (TRACKS, the default: 0), or the oscilloscope (SCOPE: 1). A byte of its own no engine uses, saved
  * with the settings; 0 = TRACKS (the default); an unknown value reads as TRACKS */
 #define ui_home_view (favorites.factory[15][26])
@@ -397,7 +398,8 @@ static uint32_t large_kind(void)
         return home_tracks() ? LK_LABEL : LK_TALL;
     g = cur_page()->graph;
     return g == GR_BROWSE || g == GR_SLOTS || g == GR_USER || g == GR_PATS || g == GR_SONG || g == GR_ROLL ||
-           g == GR_SLICES || g == GR_EVENTS || g == GR_HOME_TRK ? LK_LABEL : LK_TALL;
+           g == GR_SLICES || g == GR_EVENTS || g == GR_HOME_TRK || g == GR_TRK || g == GR_PARTS ? LK_LABEL : LK_TALL;   /* (DP3OYB: MIXER's
+                                                         * six rows need the panel, as TRACKS': tall cards lay under them) */
 }
 /* the geometry of the page shown: the cards' height, the panel's top and height */
 static uint32_t card_h(void) { return large_kind() == LK_TALL ? LG_CARD_H : CARD_H; }
@@ -426,11 +428,11 @@ static uint32_t layer_leds(uint32_t *br);
 static uint32_t layer_btn(void);
 
 /* FM operator pages belong to DIGITAL; they never appear on other instruments (without FELUCCA_FM4: never). SLICES:
- * a SLICE track's (ui_slice.c); LANES / LANES 2 a DRUM track's (its lane levels); FILTER an ANALOG track's; OPERATOR, OP ENV, OPERATOR 2 an FM6
+ * a SLICE track's (ui_slice.c); PARTS a DRUM track's (its sounds' DECAY TUNE LEVEL); FILTER an ANALOG track's; OPERATOR, OP ENV, OPERATOR 2 an FM6
  * track's (its patch's operators, ui_fm6op.c) */
 static int page_visible(uint32_t i)
 {
-    if (PAGES[i].scope == SC_TRACK && PAGES[i].id[0] >= P_LN0 && PAGES[i].id[0] <= P_LN7)
+    if (PAGES[i].graph == GR_PARTS)                   /* PARTS (1.2.0): DRUM's */
         return TSEL->eng_req % NENGINES == ENGI_DRUM;
     if (PAGES[i].id[0] == P_FTYPE)                    /* FILTER (1.5, #104): ANALOG's */
         return TSEL->eng_req % NENGINES == ENGI_ANALOG;
@@ -512,7 +514,8 @@ static void chain_play_ui(void)
 static int lock_page_ok(uint32_t i)
 {
     uint32_t k;
-    if (i >= NPAGES || (PAGES[i].scope != SC_TRACK && PAGES[i].scope != SC_ENGINE) || PAGES[i].graph == GR_MOD)
+    if (i >= NPAGES || (PAGES[i].scope != SC_TRACK && PAGES[i].scope != SC_ENGINE) || PAGES[i].graph == GR_MOD ||
+        PAGES[i].graph == GR_PARTS)                     /* (PARTS: a sound's own, KNOB 1 picks) */
         return 0;
     for (k = 0; k < 4u; k++)
         if (PAGES[i].id[k] != 0xFFu && motion_param(PAGES[i].id[k]))
@@ -899,6 +902,7 @@ static struct {
     uint8_t what;                /* UNDO_SOUND | UNDO_PAT: what the loads since the copy changed (undo_swap) */
     uint8_t eng, preset, user, patn;
     uint8_t fm6_slot;            /* the track's FM6 patch and its SLOT (eng_fm6.c): an edited or a project's */
+    uint8_t dpt[2][8];           /* 1.2.0: its drum sounds' DECAY / TUNE (eng_drum.c drum_pt, EDIT > PARTS) */
     uint8_t fm6[FP_SIZE + 1u];   /* patch is the track's own, not a factory one */
     int16_t p[P_COUNT];
     step_t step[NSTEP];
@@ -935,6 +939,7 @@ static uint32_t track_sig(const track_t *t)      /* the sound (an FM6 track's pa
     uint8_t id[3] = {t->eng_req, t->preset, t->user};
     uint32_t h = fnv(fnv(steps_sig(t), t->p, sizeof t->p), id, 3), k = trk_index(t);
     h = fnv(h, fm6_patch[k], sizeof fm6_patch[k]); /* (a patch the editor sent between two loads) */
+    h = fnv(h, drum_pt[k % NTRK], sizeof drum_pt[0]);   /* (1.2.0: EDIT > PARTS' DECAY / TUNE) */
     for (uint32_t j = 0; j < motion.count; j++)
         if ((motion.event[j].place >> 6) == k) h = fnv(h, &motion.event[j], sizeof motion.event[j]);
     return h ^ ((motion.on >> k) & 1u);
@@ -1027,6 +1032,7 @@ static void load_begin(track_t *t, uint32_t what)
     memcpy(undo.step, t->step, sizeof undo.step);
     memcpy(undo.fm6, fm6_patch[i], FP_SIZE);
     undo.fm6_slot = fm6_slot[i];
+    memcpy(undo.dpt, drum_pt[i % NTRK], sizeof undo.dpt);
     undo.pat = pat_sig[i];
     undo.from = pat_from[i];
     undo.from_h = pat_from_h[i];
@@ -1085,6 +1091,7 @@ static void edit_undo_take(track_t *t, uint32_t tag, uint32_t what)
     memcpy(undo.step, t->step, sizeof undo.step);
     memcpy(undo.fm6, fm6_patch[i], FP_SIZE);
     undo.fm6_slot = fm6_slot[i];
+    memcpy(undo.dpt, drum_pt[i % NTRK], sizeof undo.dpt);
     undo.pat = pat_sig[i];
     undo.from = pat_from[i];
     undo.from_h = pat_from_h[i];
@@ -1175,6 +1182,12 @@ static void undo_swap(void)
         memcpy(v, fm6_patch[tr], FP_SIZE);
         fm6_set_patch(tr, undo.fm6);
         fm6_slot[tr] = undo.fm6_slot;             /* (fm6_poll: the patch stays) */
+        {   /* (1.2.0: the drum sounds' DECAY / TUNE, EDIT > PARTS) */
+            uint8_t d[2][8];
+            memcpy(d, drum_pt[tr % NTRK], sizeof d);
+            memcpy(drum_pt[tr % NTRK], undo.dpt, sizeof d);
+            memcpy(undo.dpt, d, sizeof d);
+        }
         fm6_own_ok &= (uint8_t)~(1u << tr);
         memcpy(undo.fm6, v, FP_SIZE);
         undo.fm6_slot = sl;
@@ -1411,6 +1424,7 @@ static void apply_preset_to(track_t *t, uint32_t pi)
             t->p[P_DIST + i] = (int16_t)(pr->fx[i] ? pr->fx[i] - 1 : FX_DEF[i]);
     }
     fm6_track_loaded(t);                              /* FM6: the preset's patch (its SLOT) */
+    memset(drum_pt[trk_index(t) % NTRK], 0, sizeof drum_pt[0]);   /* (1.2.0: PARTS' DECAY / TUNE as the kit's) */
     load_end(t);
 }
 

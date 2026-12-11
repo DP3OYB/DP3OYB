@@ -293,6 +293,7 @@ static int steal_test(const char *dir)
         t->p[P_ED_FLT] = 0;
         t->p[P_ATK] = 40;                          /* slow attack, full sustain, no sends */
         t->p[P_SUS] = 127;
+        t->p[P_REL] = 127;                         /* (long tails) */
         t->p[P_DIST] = t->p[P_CHOR] = t->p[P_DLY] = t->p[P_REV] = 0;
         t->p[P_VOICE] = V_POLY;
         t->p[P_LEVEL] = 90;
@@ -307,6 +308,9 @@ static int steal_test(const char *dir)
                 trk_note_on(&trk[0], N1[i], 90);
         if (f == FS / 2u / CTL * CTL)
             trk_note_on(&trk[1], 74, 90);          /* 8: the budget is full */
+        if (f == FS * 9u / 10u / CTL * CTL)        /* DP3OYB takes no held voice across parts: part 1's chord let */
+            for (i = 0; i < 7u; i++)               /* go, its long tails ringing, are what the others take */
+                trk_note_off(&trk[0], N1[i]);
         if (ms >= 1000u && ms % 500u == 0u && f % (FS / 2u) < CTL && ms < 3500u) {
             p = ms / 500u % 2u ? 1u : 2u;          /* parts 2, 3 in turn: each takes a voice */
             trk_note_on(&trk[p], 76u + ms / 250u, 90);
@@ -333,7 +337,7 @@ static int steal_test(const char *dir)
             bad++;
     }
     (void)prev;
-    printf("tracks: stealing across parts: %u voices taken; largest sample step at a take / before it: at most %.2f x "
+    printf("tracks: stealing released tails across parts: %u voices taken; largest sample step at a take / before it: at most %.2f x "
            "(a hard cut: several x) %s\n", voice_kills - kills0, worst, nev >= 4u && !bad ? "ok" : "FAIL");
     free(L);
     return nev < 4u || bad;
@@ -709,7 +713,8 @@ static int tracks_test(const char *dir)
                four_full / worst);
         printf("tracks: two VOICE parts, 4 + 4 voices (the heaviest 8 the budget allows): %.1f ns (%.2f x); "
                "no notes but the drums (buses, 3 idle parts): %.1f ns\n", two_voice, two_voice / worst, none);
-        if (bm > NVOICE || bm2 > NVOICE || bm3 > NVOICE)
+        if (bm > 3u + 3u + 2u + 8u || bm2 > 8u + 8u + 4u + 8u || bm3 > NVOICE)   /* (+ the drums' 8 lanes; DP3OYB takes no held voice
+                                                                                       * across parts: each its own) */
             fail++;
     }
     printf("tracks: %s\n", fail ? "FAILED" : "all checks ok");

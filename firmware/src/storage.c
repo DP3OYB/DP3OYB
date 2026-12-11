@@ -21,18 +21,22 @@
 #define ST_PROJ_PAYLOAD_MAX (ST_PROJ_SECTOR - ST_PAYLOAD_OFF)   /* 7936: fits a 6-track FUNB project */
 #define ST_PROJ_BASE 0xE8000u                                    /* 0xE8000..0xF7FFF: 64 KB, clear of all other objects */
 #define ST_IS_PROJ(obj) ((obj) >= OBJ_PROJECT0 && (obj) < OBJ_UPRESET0)
+#define ST_IS_DOUBLE(obj) (ST_IS_PROJ(obj) || (obj) == OBJ_AUTOSAVE)   /* 2 sectors a copy: a whole project (DP3OYB) */
+#define ST_AUTO_BASE 0x97000u                                  /* the autosave's A / B (2 sectors each): the area of
+                                                                * Felucca's 4-track projects, which DP3OYB never reads */
 
 /* flash map (FL_DATA 0x97000..0xDFFFF, FL_GLOB 0xFC000.., FL_AUTO 0xE5000..0xE6FFF, FL_VBANK 0xE7000): settings 0xFC000, projects
- * 0x97000..0x9EFFF (FUN10/4-track legacy, not written), 0xE8000..0xF7FFF (FUNB/6-track, 2 sectors/slot),
+ * 0xE8000..0xFBFFF (FUNB / FUNC, 6 tracks, 2 sectors a copy, 5 slots; Felucca's 4-track ones were at 0x97000..0x9EFFF),
  * user sample slots 0xA0000..0xDBFFF (eng_sample.c), user preset banks 0xDC000..0xDFFFF (upreset.c),
  * the user presets' FM6 patches (up_fm6.c, since 1.0.3): copy A 0x9F000, copy B 0xFE000; the autosave (project.c,
- * 1.2): A 0xE5000, B 0xE6000, above the OTA staging (0xE0000..0xE4FFF), in the margin the stock firmware's own update
- * stages into (only ever while the stock firmware runs: a later Felucca finds no valid copy and starts as without one).
- * Those two sectors held the FM6 patch bank of 1.0..1.0.2 (OBJ_FM6BANK, retired): both objects use the same pair,
+ * 1.2): DP3OYB (a whole 6-track project, two sectors a copy, as the slots): A 0x97000..0x98FFF, B 0x99000..0x9AFFF, in
+ * the area of Felucca's 4-track project slots (0x97000..0x9EFFF), which DP3OYB never reads; until then 0xE5000 /
+ * 0xE6000, one sector each, too small for a 6-track project (no autosave was ever written there by DP3OYB).
+ * The FM6 patch bank of 1.0..1.0.2 (OBJ_FM6BANK, retired) and the user presets' FM6 patches share 0x9F000 / 0xFE000,
  * told apart by the commit record's type. The bank is only read, once, to move its patches into the user presets
  * (up_fm6.c upf_boot); the first write of the new object goes to the sector that does not hold the bank's newest
  * copy (st_save_to), so a power cut never loses both.
- * The FM6 voice bank (1.4.1, fm6_vbank.c): 0xE7000, the sector above the autosave, with a commit record of the same
+ * The FM6 voice bank (1.4.1, fm6_vbank.c): 0xE7000 (above the autosave's old place), with a commit record of the same
  * kind (type OBJ_FM6VB, not an st_load object); a new bank is first staged in the autosave's older copy (fm6_vbank.c). */
 enum { OBJ_SETTINGS, OBJ_PROJECT0, OBJ_UPRESET0 = OBJ_PROJECT0 + 5, OBJ_FM6BANK = OBJ_UPRESET0 + 2, OBJ_UPFM6,
        OBJ_AUTOSAVE, OBJ_COUNT };
@@ -74,13 +78,15 @@ static uint32_t st_sector(uint32_t obj, uint32_t copy)  /* flash offset of copy 
     if (obj == OBJ_FM6BANK || obj == OBJ_UPFM6)          /* (the same pair: see the flash map) */
         return copy ? 0xFE000u : 0x9F000u;
     if (obj == OBJ_AUTOSAVE)
-        return 0xE5000u + copy * ST_SECTOR;
+        return ST_AUTO_BASE + copy * ST_PROJ_SECTOR;
     if (obj >= OBJ_UPRESET0)
         return 0xDC000u + (obj - OBJ_UPRESET0) * 2u * ST_SECTOR + copy * ST_SECTOR;
     return ST_PROJ_BASE + (obj - OBJ_PROJECT0) * 2u * ST_PROJ_SECTOR + copy * ST_PROJ_SECTOR;
 }
 
 static uint8_t st_buf[5760] __attribute__((aligned(4), section(".pool")));   /* PROJ_STORE_SIZE (main loop only) */
+#define ST_DOUBLE_LEN_MAX ((uint32_t)sizeof st_buf)   /* a double-sector object's longest: what st_buf holds (a record
+                                                       * claiming more, up to ST_PROJ_PAYLOAD_MAX, is not read into it) */
 
 static int st_head(uint32_t obj, uint32_t copy, st_hdr_t *h)   /* commit record valid: 0 */
 {
@@ -89,7 +95,7 @@ static int st_head(uint32_t obj, uint32_t copy, st_hdr_t *h)   /* commit record 
     if (st_read(st_sector(obj, copy), h, sizeof *h))
         return -1;
     if (h->magic != ST_MAGIC || h->type != obj || h->slot != copy ||
-        h->len > (ST_IS_PROJ(obj) ? ST_PROJ_PAYLOAD_MAX : ST_PAYLOAD_MAX) ||
+        h->len > (ST_IS_DOUBLE(obj) ? ST_DOUBLE_LEN_MAX : ST_PAYLOAD_MAX) ||
         h->hcrc != st_crc32(h, sizeof *h - 4u))
         return -1;
     return 0;
@@ -145,7 +151,7 @@ static int st_save_to(uint32_t obj, const void *src, uint32_t len, int to)
     uint32_t seq, base, off;
     int cur, rc;
     st_hdr_t h;
-    if (obj >= OBJ_COUNT || len > (ST_IS_PROJ(obj) ? ST_PROJ_PAYLOAD_MAX : ST_PAYLOAD_MAX) || to > 1)
+    if (obj >= OBJ_COUNT || len > (ST_IS_DOUBLE(obj) ? ST_DOUBLE_LEN_MAX : ST_PAYLOAD_MAX) || to > 1)
         return -1;
     cur = st_current(obj, &h);
     seq = cur < 0 ? 0u : h.seq;
@@ -156,7 +162,7 @@ static int st_save_to(uint32_t obj, const void *src, uint32_t len, int to)
         st_buf[off] = ((const uint8_t *)src)[off];    /* the driver wants RAM sources */
     if ((rc = st_erase(base)) != 0)
         return rc;
-    if (ST_IS_PROJ(obj) && (rc = st_erase(base + ST_SECTOR)) != 0)   /* second sector of the double-sector project slot */
+    if (ST_IS_DOUBLE(obj) && (rc = st_erase(base + ST_SECTOR)) != 0)   /* second sector of a double-sector object */
         return rc;
     for (off = 0; off < len; off += 256u) {
         uint32_t n = len - off > 256u ? 256u : len - off;

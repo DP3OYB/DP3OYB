@@ -341,7 +341,7 @@ static void menu_row(uint32_t k, uint32_t row)
         char b[8] = "0.4";
         b[2] = (char)('0' + HOLD_MS[settings_hold % 4u] / 100u);
         GFX_HOOK_ALIGN(0, y, 0, y + h, AL_V, "menu row value centred up/down");
-        GFX_HOOK_ALIGN(0, 0, 0, vy + AF_M.asc, AL_B, "menu row unit on its value's baseline");
+        GFX_HOOK_ALIGN(0, 0, 0, vy + CAP_B(M), AL_B, "menu row unit on its value's baseline");
         cv_text_r(cv_text_r(MR_VR, vy + AF_M.asc - AF_S.asc, &AF_S, row == MI_TUNE ? "ct" : "s", sel ? T_INK : T_MID, bg) - 3,
                   vy, &AF_M, row == MI_TUNE ? v : b, val, bg);
         return;
@@ -404,7 +404,7 @@ static void info_rows(void)                            /* (in screen rows: cv_oy
         cv_text_on(MR_LX, vy, &AF_M, LBL[k], T_TEXT, T_SURF);
         GFX_HOOK_ALIGN(0, y, 0, y + h, AL_V, "info row value centred up/down");
         if (k == 2u) {                                 /* CPU: the value and its unit, as HOLD's */
-            GFX_HOOK_ALIGN(0, 0, 0, vy + AF_M.asc, AL_B, "info row unit on its value's baseline");
+            GFX_HOOK_ALIGN(0, 0, 0, vy + CAP_B(M), AL_B, "info row unit on its value's baseline");
             cv_text_r(cv_text_r(MR_VR, vy + AF_M.asc - AF_S.asc, &AF_S, "%", T_MID, T_SURF) - 3, vy, &AF_M, cpu, T_THEME, T_SURF);
         } else {
             cv_text_r(MR_VR, vy, &AF_M, k ? USB_N[info_usb()] : FELUCCA_VERSION, T_THEME, T_SURF);

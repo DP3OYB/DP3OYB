@@ -34,6 +34,7 @@ UPPER = ["CUTOFF", "RESO", "LEVEL", "DECAY", "RELEASE", "SOUND", "OCOE", "COCO",
          "FELUCCA", "PRESETS", "ANALOG", "DIGITAL", "PITCH", "SWING", "AV AW LT TA YO"]
 RULE = ["gfx"]   # "gfx": src/gfx.c cv_text; "rounded": the earlier rule (each glyph at the rounded pen, 1 phase)
 LIMIT = {"S": 0.25, "M": 0.25, "L": 0.5}
+TOL = 0.005   # the measurement's own rounding (DP3OYB's Pixelify Sans S: 'ng' measures 0.251 px)
 
 
 def parse(path):
@@ -169,12 +170,16 @@ def main():
     ap.add_argument("--png", help="directory for the specimen PNGs")
     ap.add_argument("--tag", default="after")
     ap.add_argument("--no-limit", action="store_true", help="report only")
+    ap.add_argument("--preset", help="the fonts the tables were made from (default: tools/build.py's --preset)")
     ap.add_argument("--rule", choices=["gfx", "rounded"], default="gfx",
                     help="placement: cv_text's (default) or the earlier rounded pen (to measure old tables)")
     a = ap.parse_args()
     RULE[0] = a.rule
     faces = parse(a.header)
-    spec = {n: (font, px) for n, font, px, *_ in gf.preset("inter-tight")}
+    if not a.preset:                                  # (DP3OYB builds Pixelify Sans; the upstream tables were Inter Tight)
+        m = re.search(r'"--preset",\s*"([\w-]+)"', (HERE.parent / "tools" / "build.py").read_text())
+        a.preset = m.group(1) if m else "inter-tight"
+    spec = {n: (font, px) for n, font, px, *_ in gf.preset(a.preset)}
     bad = 0
     for name, f in faces.items():
         font, px = spec[name]
@@ -186,8 +191,8 @@ def main():
         e = sorted(pairs, key=lambda p: -abs(p[1]))
         mx = abs(e[0][1])
         rms = (sum(v * v for _, v in pairs) / len(pairs)) ** 0.5
-        over = sum(abs(v) > LIMIT[name] for _, v in pairs)
-        ok = mx <= LIMIT[name] + 1e-9
+        over = sum(abs(v) > LIMIT[name] + TOL for _, v in pairs)
+        ok = mx <= LIMIT[name] + TOL
         bad += not ok
         print(f"  {name} {px}px x{1 << f['psh']} phases: {len(pairs)} pairs, gap error max {mx:.3f} px, rms {rms:.3f} px, "
               f"{over} over {LIMIT[name]} px {'ok' if ok else 'FAIL'}")

@@ -68,7 +68,7 @@ static int projects(void)
     memset(&v5, 0, sizeof v5);                              /* FUN5 the same */
     v5.magic = PROJ_MAGIC_V5; v5.size = sizeof v5;
     for (i = 0; i < G_COUNT; i++) v5.g[i] = GP[i].def;
-    for (i = 0; i < NTRK; i++) { v5.t[i].engine = trk[i].engine; memcpy(v5.t[i].p, trk[i].p, sizeof v5.t[i].p); }
+    for (i = 0; i < 4u; i++) { v5.t[i].engine = trk[i].engine; memcpy(v5.t[i].p, trk[i].p, sizeof v5.t[i].p); }   /* (FUN5: 4 tracks) */
     v5.t[2].engine = NENGINES;
     v5.sum = proj_hash(&v5, sizeof v5 - 4u);
     bad += check("FUN5 with an engine past the last is not a project", !proj_import(&q, &v5, sizeof v5));
@@ -81,8 +81,9 @@ static int projects(void)
     v5.t[2].engine = trk[2].engine;
     v5.t[0].step[0] = (step10_t){{60}, 1, ST_NOTE, 0, 200, 0, 0};
     v5.sum = proj_hash(&v5, sizeof v5 - 4u);
-    memset(&proj_slot[2], 0, sizeof proj_slot[2]);
-    memcpy(&proj_slot[2], &v5, sizeof v5);
+    memset(&proj_slot[PJC(2u)], 0, sizeof proj_slot[0]);   /* (DP3OYB: a 2-entry cache, slot & 1, its id) */
+    memcpy(&proj_slot[PJC(2u)], &v5, sizeof v5);
+    proj_slot_id[PJC(2u)] = 2u;
     project_load(2);
     bad += check("a retained FUN5 RAM slot loads bounded (velocity 200 -> inside 0..127)",
                  trk[0].step[0].n == 1u && trk[0].step[0].note[0] == 60u && trk[0].step[0].vel <= 127u);

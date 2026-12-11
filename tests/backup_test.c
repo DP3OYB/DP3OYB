@@ -168,6 +168,27 @@ static uint32_t get(uint32_t id, uint32_t off, uint32_t count)
     return rep[1];
 }
 
+/* GET the whole object id (len bytes) into out, 256 at a time: rc (the first non-zero) */
+static uint32_t get_all(uint32_t id, uint32_t len, uint8_t *out)
+{
+    uint32_t off, rc;
+    for (off = 0; off < len; off += 256u) {
+        uint32_t c = len - off > 256u ? 256u : len - off, i = 9, j = 0;
+        if ((rc = get(id, off, c)) != 0) return rc;
+        while (j < c) {                                  /* (7-bit groups: a mask, then up to 7 bytes) */
+            uint32_t g = c - j > 7u ? 7u : c - j, m = rep[i++], k;
+            for (k = 0; k < g; k++) out[off + j++] = (uint8_t)(rep[i++] | ((m >> k) & 1u) << 7);
+        }
+    }
+    return 0;
+}
+/* project slot k as stored in the flash (its current copy), imported: 1 */
+static int slot_load(uint32_t k, project_t *q)
+{
+    int n = st_load(OBJ_PROJECT0 + k, &proj_wire, sizeof proj_wire);
+    return n > 0 && proj_import(q, &proj_wire, n);
+}
+
 int main(void)
 {
     int bad = 0;
@@ -178,8 +199,8 @@ int main(void)
 
     reset();
     trk[0].step[0] = (step_t){{60}, 1, ST_NOTE, 0, 96, 0, 0};
-    bad += check("LIST captures the runtime: 13 objects (id 8 empty, id 9 the FM6 patches), runtime 3840 B (FUN10)",
-                 list(0, &len, &crc) == 0 && rep[2] == 13u && len == sizeof(project_store_t) && len == 3840u &&
+    bad += check("LIST captures the runtime: 14 objects (id 8 empty, id 9 the FM6 patches, id 10 slot E), runtime 5760 B (FUNC)",
+                 list(0, &len, &crc) == 0 && rep[2] == 14u && len == sizeof(project_store_t) && len == 5760u &&
                  crc == st_crc32(ED_BK_RAW, len));
     bad += check("an empty project slot lists as length 0", list(2, &len, &crc) == 0 && len == 0);
     bad += check("GET of the runtime copy", get(0, 0, 64) == 0);
@@ -277,49 +298,38 @@ int main(void)
     trk[1].step[3] = (step_t){{64}, 1, ST_NOTE, 0, 96, 0, 0};
     project_capture(&proj_scratch);
     proj_pack(&st, &proj_scratch);
-    bad += check("a FUN10 project restores into slot 3 (flash and RAM)",
+    bad += check("a FUNC project restores into slot C (the flash)",
                  put_all(4, &st, sizeof st, st_crc32(&st, sizeof st)) == 0 && project_used(2) &&
-                 !memcmp(&proj_slot[2], &st, sizeof st) && st_load(OBJ_PROJECT0 + 2, &proj_wire, sizeof proj_wire) == (int)sizeof st);
-    {   /* FUN8 of 1.0.x (3584 bytes, 91 parameters) and FUN9 of 1.1 (3648, 99): restore as FUN10, E0 at P_E0, lanes
-         * 100 %, the four 1.2 parameters at their defaults; a FUN9 with 64 motion records keeps them all */
+                 st_load(OBJ_PROJECT0 + 2, &proj_wire, sizeof proj_wire) == (int)sizeof st && !memcmp(&proj_wire, &st, sizeof st));
+    {   /* FUN8 of 1.0.x (3584 bytes) and FUN9 of 1.1 (3648): Felucca's 4-track packed formats. DP3OYB (6 tracks) does
+         * not read them: refused (2), the slot as it was */
         static uint8_t v8[3584], v9[3648];
-        uint32_t k, ok;
-        trk[2].p[P_E0] = 2;
-        trk[2].p[P_LN3] = 90;
+        static project_store_t was;
+        st_load(OBJ_PROJECT0 + 2, &was, sizeof was);
         project_capture(&proj_scratch);
-        proj_scratch.t[2].p[P_LN3] = 127;              /* (FUN8 had no lane levels) */
-        bad += check("a FUN8 project (1.0.x) restores as FUN10 into slot 2, E0 at P_E0, lane levels 100 %",
+        bad += check("a 4-track FUN8 project (Felucca 1.0.x) is refused (2), the slot kept",
                      old_pack(v8, &proj_scratch, OLD_FUN8, 91u) == sizeof v8 &&
-                     put_all(3, v8, sizeof v8, st_crc32(v8, sizeof v8)) == 0 && ((uint32_t *)proj_slot[1].raw)[0] == PROJ_MAGIC &&
-                     proj_import(&proj_scratch, &proj_slot[1], sizeof st) && proj_scratch.t[2].p[P_E0] == 2 &&
-                     proj_scratch.t[2].p[P_LN3] == 127 && proj_scratch.t[1].step[3].note[0] == 64u);
-        project_capture(&proj_scratch);
-        for (k = 0; k < 64u; k++)
-            proj_scratch.motion.event[k] = (motion_event_t){(uint8_t)(1u << 6 | k), P_REV, (int8_t)k};
-        proj_scratch.motion.count = 64;
-        proj_scratch.motion.on = 2;
-        ok = old_pack(v9, &proj_scratch, OLD_FUN9, 99u) == sizeof v9 &&
-             put_all(4, v9, sizeof v9, st_crc32(v9, sizeof v9)) == 0 && ((uint32_t *)proj_slot[2].raw)[0] == PROJ_MAGIC &&
-             proj_import(&proj_scratch, &proj_slot[2], sizeof st) && proj_scratch.t[2].p[P_E0] == 2 &&
-             proj_scratch.t[2].p[P_LN3] == 90 && proj_scratch.motion.count == 64u && proj_scratch.motion.event[63].value == 63 &&
-             proj_scratch.t[0].p[P_LSYNC] == 0 && proj_scratch.t[0].p[P_LTRIG] == 0 && proj_scratch.t[0].p[P_LPOL] == 0 &&
-             proj_scratch.t[0].p[P_SQNT] == 1;
-        bad += check("a FUN9 project (1.1) restores as FUN10 into slot 3: its 64 records, the lanes, LFO 2 / QUANTIZE defaults", ok);
+                     put_all(4, v8, sizeof v8, st_crc32(v8, sizeof v8)) == 2u &&
+                     st_load(OBJ_PROJECT0 + 2, &proj_wire, sizeof proj_wire) == (int)sizeof was && !memcmp(&proj_wire, &was, sizeof was));
+        bad += check("a 4-track FUN9 project (Felucca 1.1) is refused (2), the slot kept",
+                     old_pack(v9, &proj_scratch, OLD_FUN9, 99u) == sizeof v9 &&
+                     put_all(4, v9, sizeof v9, st_crc32(v9, sizeof v9)) == 2u &&
+                     st_load(OBJ_PROJECT0 + 2, &proj_wire, sizeof proj_wire) == (int)sizeof was && !memcmp(&proj_wire, &was, sizeof was));
     }
     memset(&v6, 0, sizeof v6);                           /* FUN6: 69 parameters, steps out of range */
     v6.magic = PROJ_MAGIC_V6;
     v6.size = sizeof v6;
     for (uint32_t i = 0; i < G_COUNT; i++)
         v6.g[i] = GP[i].def;
-    for (uint32_t i = 0; i < NTRK; i++)
+    for (uint32_t i = 0; i < 4u; i++)                    /* (FUN6: 4 tracks) */
         v6.t[i].engine = trk[i].engine;
     v6.t[0].step[0] = (step10_t){{255, 72}, 9, 7, 0, 96, 0, 0};
     v6.t[0].p[61] = 3;                                   /* old E0 */
     memset(&v6.chain, 0, sizeof v6.chain);
     v6.sum = proj_hash(&v6, sizeof v6 - 4u);
     bad += check("a FUN6 project restores as FUN10, bounded, its E0 at P_E0",
-                 put_all(5, &v6, sizeof v6, st_crc32(&v6, sizeof v6)) == 0 && ((uint32_t *)proj_slot[3].raw)[0] == PROJ_MAGIC &&
-                 proj_import(&proj_scratch, &proj_slot[3], sizeof st) && proj_scratch.t[0].step[0].n == 4u &&
+                 put_all(5, &v6, sizeof v6, st_crc32(&v6, sizeof v6)) == 0 &&
+                 slot_load(3, &proj_scratch) && proj_scratch.t[0].step[0].n == 4u &&
                  proj_scratch.t[0].step[0].note[0] == 127u && proj_scratch.t[0].p[P_E0] ==
                  clamp(3, param_desc_of(trk[0].engine, P_E0)->min, param_desc_of(trk[0].engine, P_E0)->max));
     {   /* 1.0.3: the FM6 patch bank (id 8) is retired; an older archive's bank moves into its user presets (ids 6, 7
@@ -377,15 +387,57 @@ int main(void)
         bad += check("an id 9 of another layout is refused (2), the patches kept",
                      put_all(9, &got, sizeof got, st_crc32(&got, sizeof got)) == 2u && !upf_get(0, pk));
         bad += check("an id 9 of the wrong size is refused at begin (1)", put_begin(9, sizeof got - 4u, 0) == 1u);
-        bad += check("an id 10 is refused (1)", put_begin(10, 0, 0) == 1u);
+        bad += check("an id 11 is refused (1)", put_begin(11, 0, 0) == 1u);
     }
-    memcpy(&st, &proj_slot[2], sizeof st);
-    erase_error = 1;
-    proj_slot[2].raw[100] ^= 1;                          /* (marks the RAM copy, to see it is kept) */
-    memcpy(&v6, &proj_slot[2], sizeof v6);
-    bad += check("a flash error on commit (4) keeps the slot's RAM copy",
-                 put_all(4, &st, sizeof st, st_crc32(&st, sizeof st)) == 4u && !memcmp(&proj_slot[2], &v6, sizeof v6));
+    {
+        static project_store_t mark;                     /* (not proj_wire: the backup stages its object there) */
+        st_load(OBJ_PROJECT0 + 2, &st, sizeof st);
+        proj_slot_id[0] = 2;                             /* (the cache entry of slot C: slot & 1) */
+        memcpy(&proj_slot[0], &st, sizeof st);
+        erase_error = 1;
+        proj_slot[0].raw[100] ^= 1;                      /* (marks the RAM copy, to see it is kept) */
+        memcpy(&mark, &proj_slot[0], sizeof mark);
+        bad += check("a flash error on commit (4) keeps the slot's RAM copy",
+                     put_all(4, &st, sizeof st, st_crc32(&st, sizeof st)) == 4u && !memcmp(&proj_slot[0], &mark, sizeof st));
+    }
     erase_error = 0;
+    {   /* DP3OYB: RAM caches two of the five slots (slot & 1); the backup reads each slot from the flash */
+        static project_store_t a0, c2, e4, got;
+        static project_t q;
+        int ok;
+        reset();
+        trk[0].step[0] = (step_t){{60}, 1, ST_NOTE, 0, 96, 0, 0}; project_save(0);   /* A */
+        trk[0].step[0] = (step_t){{62}, 1, ST_NOTE, 0, 96, 0, 0}; project_save(2);   /* C (cache entry 0 now) */
+        trk[0].step[0] = (step_t){{64}, 1, ST_NOTE, 0, 96, 0, 0}; project_save(4);   /* E */
+        st_load(OBJ_PROJECT0 + 0, &a0, sizeof a0); st_load(OBJ_PROJECT0 + 2, &c2, sizeof c2);
+        st_load(OBJ_PROJECT0 + 4, &e4, sizeof e4);
+        project_load(0);                                 /* (cache entry 0: A again) */
+        ok = list(0, &len, &crc) == 0 && get_all(4, sizeof got, got.raw) == 0 && !memcmp(&got, &c2, sizeof got) &&
+             get_all(2, sizeof got, got.raw) == 0 && !memcmp(&got, &a0, sizeof got);
+        bad += check("GET of slots A and C: each its own project, whichever the RAM cache holds", ok);
+        ok = list(10, &len, &crc) == 0 && len == sizeof e4 && crc == st_crc32(&e4, sizeof e4) &&
+             get_all(10, sizeof got, got.raw) == 0 && !memcmp(&got, &e4, sizeof got);
+        bad += check("slot E is object 10: listed, its length and CRC, GET of it", ok);
+        list(0, &len, &crc);
+        bad += check("listing the slots leaves the runtime copy readable (GET 0)", get(0, 0, 64) == 0);
+        list(0, &len, &crc);
+        project_save(2);                                 /* (into its other copy: the listed one stays as listed) */
+        ok = get_all(4, sizeof got, got.raw) == 0 && !memcmp(&got, &c2, sizeof got);
+        project_save(2);                                 /* (now over the listed copy) */
+        ok &= get(4, 0, 64) == 5u && get(2, 0, 64) == 0u;
+        bad += check("slot C saved after LIST: GET keeps the listed copy; saved over it, stale (5); slot A's not", ok);
+        memcpy(&got, &e4, sizeof got);
+        project_load(1);                                 /* (cache entry 1: B) */
+        trk[0].step[0] = (step_t){{67}, 1, ST_NOTE, 0, 96, 0, 0}; project_save(3);   /* D, entry 1 */
+        ok = put_all(10, &got, sizeof got, st_crc32(&got, sizeof got)) == 0 && slot_load(4, &q) &&
+             q.t[0].step[0].note[0] == 64u && proj_slot_id[0] != 4u;
+        ok &= put_all(5, &got, sizeof got, st_crc32(&got, sizeof got)) == 0 && slot_load(3, &q) && q.t[0].step[0].note[0] == 64u &&
+              proj_slot_id[1] == 3u && !memcmp(&proj_slot[1], &got, sizeof got);
+        project_load(3);
+        ok &= trk[0].step[0].note[0] == 64u && proj_slot_id[0] == 2u && slot_load(2, &q) &&
+              !memcmp(&proj_slot[0], &proj_wire, sizeof(project_store_t));   /* (C's entry untouched by E's restore) */
+        bad += check("a restore into slot E (10) and D: the flash; the cache entry only when it holds that slot", ok);
+    }
     bad += check("an empty project object clears the slot", put_all(4, 0, 0, st_crc32(0, 0)) == 0 && !project_used(2));
     st.raw[200] ^= 1;                                    /* hash no longer matches */
     bad += check("a project whose own hash fails is refused", put_all(4, &st, sizeof st, st_crc32(&st, sizeof st)) == 2u);

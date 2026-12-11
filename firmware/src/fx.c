@@ -1063,10 +1063,9 @@ static void mix_block(int32_t *out, uint32_t n)
             send_r[i] += sm->v[i];
         }
     }
-    for (i = 0; i < NPART; i++) {                        /* the LFOs' blocks, part by part (voice.c) */
+    for (i = 0; i < NPART; i++)                          /* the LFO's block's end, part by part (voice.c; 2LFO's: in
+                                                          * track_render, 1.2.0) */
         track_lfo_end(&trk[i]);
-        track_lfo2_tick(&trk[i]);
-    }
 #else
     for (i = 0; i < NPART; i++)                         /* (one core: as 1.6) */
         mix_part(&trk[i], n);

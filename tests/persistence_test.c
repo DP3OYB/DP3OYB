@@ -30,12 +30,12 @@ static void panel_setup(void) {}
 
 static uint8_t nor[0x100000], flash_ok = 1;
 static int erase_error, fail_after = -1;
-static uint32_t erases, as_erases;               /* (as_erases: the autosave's two sectors, 0xE5000 / 0xE6000) */
+static uint32_t erases, as_erases;               /* (as_erases: the autosave's writes: the first sector of A 0x97000 / B 0x99000) */
 static int st_read(uint32_t off, void *dst, uint32_t n) { memcpy(dst, nor + off, n); return 0; }
 static int st_erase(uint32_t off)
 {
     erases++;
-    as_erases += off >= 0xE5000u && off < 0xE7000u;
+    as_erases += off == 0x97000u || off == 0x99000u;   /* (DP3OYB: two sectors a copy, counted once) */
     if (erase_error) return -8;
     memset(nor + off, 0xFF, 4096);
     return 0;
@@ -368,13 +368,13 @@ static int autosave_test(void)
         as_power_on();
         ok = autosave_boot(1) == 0 && song.g[G_BPM] != 97 && song.g[G_BPM] != 111;
         bad += check("autosave: both copies damaged: ignored, power-on as new", ok);
-        memset(nor + 0xE5000u, 0xFF, 0x2000u);
+        memset(nor + 0x97000u, 0xFF, 0x4000u);
         st_save(OBJ_AUTOSAVE, "NOT A PROJECT", 13u);     /* a valid record that is no project */
         as_power_on();
         bad += check("autosave: a record that is no project: ignored", autosave_boot(1) == 0 && song.g[G_BPM] != 97);
     }
     /* a power cut in the middle of a write: the copy before stays in charge */
-    memset(nor + 0xE5000u, 0xFF, 0x2000u);
+    memset(nor + 0x97000u, 0xFF, 0x4000u);
     as_power_on();
     autosave_boot(1);
     as_edit(8);
@@ -385,7 +385,7 @@ static int autosave_test(void)
     fail_after = -1;
     ok = as.err;
     as_power_on();
-    ok &= autosave_boot(1) == 1 && song.g[G_BPM] != 150 && trk[0].step[8].n == 1u;
+    ok &= autosave_boot(1) == 1 && song.g[G_BPM] != 150 && trk[8u % NTRK].step[8].n == 1u;   /* (as_edit: track i % NTRK) */
     bad += check("autosave: a write cut short (power off): the copy before is restored", ok);
     /* wear: a 4-hour session: 3 h of editing (a change every 3 s), pauses and playing it back, then an hour away */
     as_power_on();
@@ -610,7 +610,7 @@ int main(void)
         before = erases;
         proj_cur = 0;
         pat_from[0] = 1; pat_from[1] = 2;
-        ok2 = project_erase(0) == 0 && !strcmp(ui.msg, "PROJECT A ERASED") && !project_used(0) && erases == before + 1u &&
+        ok2 = project_erase(0) == 0 && !strcmp(ui.msg, "PROJECT A ERASED") && !project_used(0) && erases == before + 2u &&   /* (DP3OYB: a copy is 2 sectors) */
               st_load(OBJ_PROJECT0, &got, sizeof got) == 0 && proj_cur == PROJ_NO_SLOT && !pat_from[0] && pat_from[1] == 2u;
         proj_fetch(0);
         ok2 &= !project_used(0) && project_used(1);           /* (read back from flash: empty; the next slot kept) */
@@ -639,7 +639,7 @@ int main(void)
         v5.size = sizeof v5;
         for (i = 0; i < G_COUNT; i++)
             v5.g[i] = GP[i].def;
-        for (i = 0; i < NTRK; i++) {
+        for (i = 0; i < 4u; i++) {                                 /* (FUN5: 4 tracks) */
             v5.t[i].engine = trk[i].engine;
             memcpy(v5.t[i].p, trk[i].p, sizeof v5.t[i].p);
         }
@@ -647,7 +647,7 @@ int main(void)
         v5.t[0].step[0] = (step10_t){{255, 128, 160, 200}, 255, 255, 0, 96, 255, 5};
         v5.sum = proj_hash(&v5, sizeof v5 - 4u);
         st_save(OBJ_PROJECT0 + 3u, &v5, sizeof v5);
-        memset(proj_slot[3].raw, 0, 4);
+        proj_slot_id[PJC(3u)] = 0xFFu;                            /* (DP3OYB's 2-entry cache: not slot D's, from the flash) */
         project_load(3);
         bad += check("FUN5 load bounds steps and masks lane accents", trk[0].step[0].n == 4u &&
                       trk[0].step[0].time == ST_REST && trk[0].step[0].note[0] == 127u &&

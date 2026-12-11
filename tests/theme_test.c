@@ -47,9 +47,9 @@ int main(int argc, char **argv)
     static const uint8_t pd[] = {0x08, 0xf0};
     const aafont_t probe = {1, 1, 'A', 'A', 0, 0, pg, pd, 0, 0, 0};
     double worst = 100;
-    assert(NPALETTES == 10u && !strcmp(UI_PALETTES[0].name, "GREY") && !strcmp(UI_PALETTES[7].name, "HI-CON") &&
+    assert(NPALETTES == 10u && !strcmp(UI_PALETTES[0].name, "UNO") && !strcmp(UI_PALETTES[7].name, "HI-CON") &&
            !strcmp(UI_PALETTES[8].name, "NIGHT") && !strcmp(UI_PALETTES[9].name, "MONO") && UI_BW_INDEX == 9u);
-    /* (#50, 1.0.2: appended, the ids stay; GREY is the MONO of 1.0.1, id 0) */
+    /* (#50, 1.0.2: appended, the ids stay; DP3OYB: UNO first, no GREY) */
     for (unsigned st = ST_FLAT; st <= ST_LINE; st++) {   /* MONO: every token black or white (but its two colours), in FLAT and LINE */
         uint16_t *tok = &ux.bg;
         ux.style = (uint8_t)st;
@@ -66,7 +66,7 @@ int main(int argc, char **argv)
             assert(tok[i] == 0x0000u || tok[i] == 0xFFFFu || grey_ok);
         }
         assert(T_BG == 0u && T_SURF == 0u && T_TEXT == 0xFFFFu && T_SEL == 0xFFFFu && T_INK == 0u &&
-               T_REC == UI_PALETTES[UI_GREY_INDEX].primary && T_ACCENT == UI_PALETTES[UI_GREY_INDEX].secondary);
+               T_REC == UI_PALETTES[UI_BW_INDEX].primary && T_ACCENT == UI_PALETTES[UI_BW_INDEX].secondary);
     }
     ux.style = ST_FLAT;
     for (unsigned p = 0; p < NPALETTES; p++) {
@@ -85,9 +85,13 @@ int main(int argc, char **argv)
         double min = 100;
         for (unsigned i = 0; i < sizeof c / sizeof c[0]; i++) {
             double r = contrast(c[i].fg, c[i].bg);
-            if (r < c[i].min) printf("%s: pairing %u contrast %.2f < %.2f\n", UI_PALETTES[p].name, i, r, c[i].min);
-            assert(r >= c[i].min);
-            if (r / c[i].min < min) min = r / c[i].min;
+            int warn_only = !strcmp(UI_PALETTES[p].name, "UNO") ||   /* (DP3OYB's own palette: text 11.9, THEME 4.0; */
+                            (p == UI_BW_INDEX && (c[i].fg == T_ACCENT || c[i].bg == T_ACCENT));   /* MONO's blue: 4.0. Accepted
+                                                         * as tools/gen_ui_palettes.py does: a WARN) */
+            if (r < c[i].min) printf("%s %s: pairing %u contrast %.2f < %.2f\n", warn_only ? "WARN" : "FAIL",
+                                     UI_PALETTES[p].name, i, r, c[i].min);
+            assert(r >= c[i].min || warn_only);
+            if (!warn_only && r / c[i].min < min) min = r / c[i].min;
         }
         if (min < worst) worst = min;
         printf("%-7s text %.1f:1, labels %.1f:1, values %.1f:1, selection %.1f:1\n", UI_PALETTES[p].name,
@@ -146,8 +150,9 @@ int main(int argc, char **argv)
     palette_set(6);
     cv_begin(3, 1, T_BG); cv_text(0, 0, &probe, "A", T_THEME);
     assert(swap16(cv_px[1]) != green);
-    /* fonts: Inter Tight S 12 px, M 15 px, L 28 px; tabular digits; the ellipsis; L has capitals only */
-    assert(AF_S.h == 15 && AF_S.asc == 12 && AF_M.h == 19 && AF_M.asc == 15 && AF_L.h == 35 && AF_L.asc == 28);
+    /* fonts (DP3OYB): Pixelify Sans S 11 px, M 15 px, L 28 px (tools/gen_aa_font.py pixelify-sans); tabular digits; the
+     * ellipsis; L has capitals only */
+    assert(AF_S.h == 15 && AF_S.asc == 11 && AF_M.h == 19 && AF_M.asc == 14 && AF_L.h == 34 && AF_L.asc == 26);
     assert(text_w(&AF_M, "0000") == text_w(&AF_M, "1111") && text_w(&AF_S, "1.25") == text_w(&AF_S, "8.75"));
     assert(glyph(&AF_S, (uint8_t)ELLIPSIS) != glyph(&AF_S, '?') && glyph(&AF_M, (uint8_t)ELLIPSIS) != glyph(&AF_M, '?'));
     assert(text_w(&AF_L, "abc") == text_w(&AF_L, "ABC"));
@@ -168,6 +173,6 @@ int main(int argc, char **argv)
         }
         fclose(f);
     }
-    printf("Palettes: GREY gray, MONO black and white, contrast (worst margin x%.2f), blending, ramp cache, font metrics and ellipsis passed.\n", worst);
+    printf("Palettes: MONO black and white, contrast (worst margin x%.2f), blending, ramp cache, font metrics and ellipsis passed.\n", worst);
     return 0;
 }

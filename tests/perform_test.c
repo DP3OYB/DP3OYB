@@ -69,7 +69,7 @@ static void perf_reset(void)
     memset(&pf, 0, sizeof pf);
     pf.src = pf.next = PF_N;
     pf.lc = PF_TOP;
-    pf.mg[0] = pf.mg[1] = pf.mg[2] = pf.mg[3] = 32768;
+    for (uint32_t k_ = 0; k_ < NTRK; k_++) pf.mg[k_] = 32768;   /* (every track open) */
     perf_held = perf_act = 0;
     perf_latched = 0;
     perf_kill = 0;
@@ -160,13 +160,13 @@ static int test_timing(void)
         bad += check("  let go: the live signal again after the ramp, bit for bit", same(20000 + 160, 40000));
         bad += check("  the buffer given back, nothing left running", !sl_lent && pf.mode == BM_NONE && !pf.busy);
     }
-    {   /* REVERSE: the next 1/8 recorded, then played backwards */
+    {   /* REVERSE: the next 1/8 recorded, then played backwards (at 180 BPM: DP3OYB's loop holds 185 ms) */
         ev_t ev[] = {{992, PF_REV + 1}, {40000, -(PF_REV + 1)}};
         int32_t el, er;
-        run(120, 1, ev, 2, 50000);
-        rev_a = P16;
-        rev_len = 11025;
-        rev_t0 = P16 + rev_len;
+        run(180, 1, ev, 2, 50000);
+        rev_a = 3675u;                             /* (a 1/16 at 180 BPM) */
+        rev_len = 7350u;
+        rev_t0 = rev_a + rev_len;
         el = err_vs(rev_t0 + 160, rev_t0 + rev_len - 160, reversed, 0);
         er = err_vs(rev_t0 + 160, rev_t0 + rev_len - 160, reversed, 1);
         bad += check("REVERSE: live until the 1/16 after the press + a 1/8 (exact)", same(0, rev_t0));
@@ -248,16 +248,19 @@ static int test_too_long(void)
     ev_t ev[] = {{992, PF_R8 + 1}, {40000, -(PF_R8 + 1)}};
     test_signal(440, 12000, 277, 9000);
     run(72, 1, ev, 2, 50000);
-    bad += check("REPEAT 1/8 at 72 BPM (417 ms, the loop holds 371): nothing happens, bit for bit",
+    bad += check("REPEAT 1/8 at 72 BPM (417 ms, the loop holds 185 in DP3OYB): nothing happens, bit for bit",
                  same(0, 50000) && !busy_seen && !sl_lent && !(perf_avail() & PF_BIT(PF_R8)));
     run(120, 1, ev, 2, 50000);
-    bad += check("REPEAT 1/8 at 120 BPM (250 ms): it plays", !same(0, 40000) && (perf_avail() & PF_BIT(PF_R8)));
-    song.g[G_BPM] = 81;
-    bad += check("  REPEAT 1/8 and REVERSE (1/8) fit from 81 BPM, 1/16 from 41",
+    bad += check("REPEAT 1/8 at 120 BPM (250 ms, past the 185 ms loop): nothing happens",
+                 same(0, 50000) && !(perf_avail() & PF_BIT(PF_R8)));
+    run(180, 1, ev, 2, 50000);
+    bad += check("REPEAT 1/8 at 180 BPM (167 ms): it plays", !same(0, 40000) && (perf_avail() & PF_BIT(PF_R8)));
+    song.g[G_BPM] = 162;
+    bad += check("  REPEAT 1/8 and REVERSE (1/8) fit from 162 BPM, 1/16 from 81",
                  (perf_avail() & PF_BIT(PF_R8) && perf_avail() & PF_BIT(PF_REV)) &&
-                 (song.g[G_BPM] = 80, !(perf_avail() & PF_BIT(PF_R8)) && !(perf_avail() & PF_BIT(PF_REV))) &&
-                 (song.g[G_BPM] = 41, perf_avail() & PF_BIT(PF_R16)) &&
-                 (song.g[G_BPM] = 40, !(perf_avail() & PF_BIT(PF_R16))));
+                 (song.g[G_BPM] = 161, !(perf_avail() & PF_BIT(PF_R8)) && !(perf_avail() & PF_BIT(PF_REV))) &&
+                 (song.g[G_BPM] = 81, perf_avail() & PF_BIT(PF_R16)) &&
+                 (song.g[G_BPM] = 80, !(perf_avail() & PF_BIT(PF_R16))));
     {   /* a REPEAT held while the tempo slows past its fit stops cleanly */
         uint32_t t;
         int32_t mx = 0;
@@ -425,7 +428,8 @@ static int test_keys(void)
         }
         fm1_in.buttons = 0;
         bad += check("the keys without an effect (F5 G5, 8 black from D#4): silent, nothing held",
-                     ok && assigned == 0xAD5BFFu);  /* F3 .. C5 but D#4 F#4 G#4 A#4, D5, E5 (1.5.1's throws) */
+                     ok && assigned == 0xAD7FFFu);  /* F3 .. C5 but F#4 G#4 A#4, D5, E5 (1.5.1's throws); DP3OYB: the
+                                                     * mutes of T5 T6 too (keys 10, 13) */
         kb_mask = perf_mask = 0;
     }
     usb.config = 0;

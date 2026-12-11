@@ -7,7 +7,9 @@
  * 64 x (place, id, i16 value); the ids from P_E0 on at that store's own: id - (P_COUNT - np), a lock's bit kept), the
  * patches at name - 512 (not FUN7), the name, the FNV-1a hash. -> its size, 0 when q does not fit the old format.
  * The song's chain as rows {slot, repeat} (chain_v9_t, 36 bytes): a section with its four tracks on one slot each (a
- * section of several slots or a "-" does not fit) */
+ * section of several slots or a "-" does not fit). Those formats held 4 tracks: the first 4 of q (OLD_NT); DP3OYB's
+ * firmware (6 tracks) refuses them */
+#define OLD_NT 4u
 #define OLD_FUN9 0x46554E39u
 #define OLD_FUN8 0x46554E38u
 #define OLD_FUN7 0x46554E37u
@@ -22,7 +24,7 @@ static uint32_t old_pack(uint8_t *b, const project_t *q, uint32_t magic, uint32_
     memcpy(b + 4, &st, 4);
     memcpy(b + 8, q->g, sizeof q->g);
     b[62] = q->sel; b[63] = q->parts; b[64] = q->phys; b[66] = (uint8_t)np;
-    for (t = 0; t < NTRK; t++) {
+    for (t = 0; t < OLD_NT; t++) {
         for (i = 0; i < np; i++) {
             uint32_t id = i < np - 8u ? i : P_E0 + i - (np - 8u);
             b[pos++] = (uint8_t)(q->t[t].p[id] + 64);
@@ -70,9 +72,9 @@ static uint32_t old_pack(uint8_t *b, const project_t *q, uint32_t magic, uint32_
     }
     pos += 260u;
     if (magic != OLD_FUN7) {
-        if (pos > name - NTRK * FM6_PACKED)
+        if (pos > name - OLD_NT * FM6_PACKED)
             return 0;
-        memcpy(b + name - NTRK * FM6_PACKED, q->fm6, NTRK * FM6_PACKED);
+        memcpy(b + name - OLD_NT * FM6_PACKED, q->fm6, OLD_NT * FM6_PACKED);
     } else if (pos > name) {
         return 0;
     }

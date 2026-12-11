@@ -217,6 +217,7 @@ static void test_math(void)
     check("EXPR before any CC11 is full (the MIDI default): AMP open", MOD(t).gain >= 32760);
     mod_end(t);
     slot(t, 0, MS_LFO, MD_AMP, 64 - 1);
+    t->p[P_LPOL] = 0;                                  /* (POL BI; DP3OYB's default is UNI) */
     mod_begin(t);
     check("LFO -> AMP: bipolar as 0..1 (half way at an LFO of 0)", MOD(t).gain > 16000 && MOD(t).gain < 17000);
     mod_end(t);
@@ -620,10 +621,265 @@ static int demos(const char *dir)
     return n == 5u;
 }
 
+
+/* 1.2.0: MOD1..MOD4, the slots' AMT as destinations (AMT 64 = its whole range; first, from the stored AMTs: no
+ * chains), and the knobs' A-to-Z order of the sources and destinations (params.c MSRC_ORDER / MDST_ORDER) */
+static int32_t pan_of(int32_t a) { return clamp((((127 * 258) * a) >> 6) * 127 >> 15, -64, 63); }
+static void test_amts(void)
+{
+    track_t *t = &trk[0];
+    int32_t v, w, ok;
+    uint32_t k;
+    uint64_t seen;
+    fresh(0, 0);
+    t->p[P_PAN] = 0;
+    t->mw = 127;
+    slot(t, 0, MS_MODW, MD_PAN, 0);                   /* (stored AMT 0: off) */
+    slot(t, 1, MS_MODW, MD_MOD1, 16);
+    mod_begin(t);
+    w = ((((127 * 258) * 16) >> 6) * 127) >> 15;
+    ok = t->p[P_M1AMT] == w && t->p[P_PAN] == pan_of(w);
+    mod_end(t);
+    check("MODW -> MOD1 +16: slot 1's AMT 0 -> +31 for the block, its PAN with it", ok && w == 31);
+    check("slot 1's AMT and PAN restored after the block", t->p[P_M1AMT] == 0 && t->p[P_PAN] == 0);
+    slot(t, 1, MS_MODW, MD_MOD1, 63);
+    t->p[P_M1AMT] = 40;
+    mod_begin(t);
+    ok = t->p[P_M1AMT] == 63 && t->p[P_PAN] == pan_of(63);
+    mod_end(t);
+    check("MOD1 clamps slot 1's AMT to +63", ok && t->p[P_M1AMT] == 40);
+    slot(t, 0, MS_MODW, MD_MOD1, -32);                /* (on its own number: from its stored AMT) */
+    slot(t, 1, MS_OFF, MD_OFF, 0);
+    mod_begin(t);
+    ok = t->p[P_M1AMT] == -64;
+    mod_end(t);
+    check("a slot on its own number scales itself from its stored AMT (-32 - 64 -> -64)", ok && t->p[P_M1AMT] == -32);
+    /* no chains: slot 2 -> MOD1 at a stored AMT of 0 that slot 1 -> MOD2 raises: slot 1's AMT stays */
+    slot(t, 0, MS_MODW, MD_MOD1 + 1, 63);
+    slot(t, 1, MS_MODW, MD_MOD1, 0);
+    mod_begin(t);
+    ok = t->p[P_M2AMT] == 63 && t->p[P_M1AMT] == 63;
+    mod_end(t);
+    check("no chains: MOD1 from slot 2's stored AMT (0), not the one slot 1 gives it", ok && !t->p[P_M2AMT]);
+    /* AFTERTOUCH's slot on MOD3 */
+    slot(t, 0, MS_OFF, MD_OFF, 0);
+    slot(t, 1, MS_OFF, MD_OFF, 0);
+    slot(t, 2, MS_MODW, MD_PAN, 0);
+    t->p[P_ATDST] = MD_MOD1 + 2;
+    t->p[P_ATAMT] = 63;
+    t->at = 127;
+    mod_begin(t);
+    ok = t->p[P_M3AMT] == 63 && t->p[P_PAN] == pan_of(63);
+    mod_end(t);
+    check("AFTERTOUCH -> MOD3: slot 3's AMT, its PAN with it", ok && !t->p[P_M3AMT] && !t->p[P_PAN]);
+    t->p[P_ATDST] = 0;
+    t->p[P_ATAMT] = 0;
+    /* the knobs: A to Z, OFF first, every value once (on a DRUM track: every destination offered) */
+    song.sel = 0;
+    t->eng_req = (uint8_t)eng_by_name("DRUM");
+    for (k = 0, v = 0, seen = 0, ok = 1; k < MD_N; k++) {
+        w = param_turn(&TP[P_M1DST], v, 1);
+        if (k + 1u < MD_N)
+            ok &= w != v && (!v || strcmp(N_MDST[w], N_MDST[v]) > 0) && !((seen >> w) & 1ull);
+        seen |= 1ull << v;
+        v = w;
+    }
+    check("DST: OFF, then A to Z (1AMT .. VIB; MOD1..4, DCYBD .. TUNCB among them), every value once", ok && seen == (1ull << MD_N) - 1ull);
+    for (k = 0, v = 0, seen = 0, ok = 1; k < MS_N; k++) {
+        w = param_turn(&TP[P_M1SRC], v, 1);
+        if (k + 1u < MS_N)
+            ok &= w != v && (!v || strcmp(N_MSRC[w], N_MSRC[v]) > 0) && !((seen >> w) & 1ull);
+        seen |= 1ull << v;
+        v = w;
+    }
+    check("SRC: OFF, then A to Z (1LFO 2LFO AT .. VEL), every value once", ok && seen == (1ull << MS_N) - 1ull);
+    check("ATDST steps the same order", param_turn(&TP[P_ATDST], 0, 1) == MD_DEPTH && param_turn(&TP[P_ATDST], MD_E1 + 7, 1) == MD_MOD1 && param_turn(&TP[P_ATDST], MD_ATK, 1) == MD_CHO);   /* (E8, then MOD1; ATK, CHO) */
+}
+
+
+/* 1.2.0 audit: every destination alone in a slot does something (mod_begin took only those before VEL and ATK..REL:
+ * 2RATE and 1FADE alone did nothing), and the LFOs' RATE, 2RATE and 1FADE through the real mix (on two cores 2RATE
+ * and 1FADE were read after mod_end put the stored values back) */
+static uint32_t lfo_run(track_t *t, int which, uint32_t n)   /* the phase moved over n blocks (1: LFO1, 2: LFO2) */
+{
+    uint32_t a = which == 1 ? t->lfo_ph : t->lfo2_ph, b;
+    blocks(n);
+    b = which == 1 ? t->lfo_ph : t->lfo2_ph;
+    return which == 1 ? b - a : (uint16_t)(b - a);
+}
+static void test_audit(void)
+{
+    track_t *t = &trk[0];
+    uint32_t d, bad_d = 0;
+    int32_t ok = 1;
+    for (d = 1; d < MD_N; d++) {
+        int on;
+        if (d == MD_VEL || d == MD_TIME)
+            continue;                                   /* (at the notes: test_math) */
+        if (MD_LANE(d)) {                               /* (a DRUM track's sound: its offset for the block) */
+            uint32_t l = (d - MD_LDEC1) & 7u;
+            fresh(eng_by_name("DRUM"), 0);
+            t->mw = 127;
+            slot(t, 2, MS_MODW, (int32_t)d, 63);
+            on = mod_begin(t) && (d < MD_LTUN1 ? drum_mdec[0][l] : drum_mtun[0][l]) > 0;
+            if (MOD(t).on)
+                mod_end(t);
+            on &= !drum_mdec[0][l] && !drum_mtun[0][l];   /* (0 again after the block) */
+            if (!on) { bad_d++; printf("mod:   %s alone in a slot does nothing\n", N_MDST[d]); }
+            continue;
+        }
+        fresh(0, 0);
+        t->mw = 127;
+        if (MD_AMTD(d))
+            slot(t, 0, MS_MODW, MD_PAN, 0);
+        slot(t, d == MD_MOD1 + 2u ? 1u : 2u, MS_MODW, (int32_t)d, d == MD_DEPTH || d == MD_AMP ? -63 : 63);   /* (MOD3:
+                                                         * from slot 2, not on its own number) */
+        if (d > MD_AMP && d != MD_DEPTH) {
+            uint32_t id = mod_param(d);
+            const param_desc_t *pd = id >= P_E0 ? &ENGINES[t->engine]->edit[id - P_E0] : &TP[id];
+            int16_t v0 = (int16_t)pd->min;
+            t->p[id] = v0;
+            on = mod_begin(t) && t->p[id] != v0;
+        } else {
+            on = mod_begin(t) && (d == MD_DEPTH ? MOD(t).ldep < 32767 : d == MD_AMP ? MOD(t).amp : MOD(t).pit || MOD(t).cut || MOD(t).shp);
+        }
+        if (MOD(t).on)
+            mod_end(t);
+        if (!on) {
+            bad_d++;
+            printf("mod:   %s alone in a slot does nothing\n", N_MDST[d]);
+        }
+    }
+    check("every destination alone in a slot takes effect (2RATE, 1FADE did not before 1.2.0)", !bad_d);
+
+    /* through the mix: LFO1's RATE, 2LFO's RATE (2RATE), LFO1's FADE */
+    fresh(0, 0);
+    t->mw = 127;
+    t->p[P_LRATE] = 20; t->p[P_L2RATE] = 20; t->p[P_LSYNC] = 0; t->p[P_L2SYNC] = 0;
+    {
+        uint32_t r1 = lfo_run(t, 1, 4), r2 = lfo_run(t, 2, 4), m1, m2;
+        slot(t, 0, MS_MODW, MD_RATE, 63);
+        m1 = lfo_run(t, 1, 4);
+        slot(t, 0, MS_MODW, MD_RATE2, 63);
+        m2 = lfo_run(t, 2, 4);
+        ok = m1 > r1 && m2 > r2;
+        check("MODW -> 1RATE / 2RATE through the mix: each LFO runs faster", ok);
+    }
+    fresh(0, 0);
+    t->mw = 127;
+    t->p[P_LFADE] = 127;
+    t->lfo_fade = 0;
+    blocks(8);
+    {
+        int32_t f0 = t->lfo_fade;
+        t->lfo_fade = 0;
+        slot(t, 0, MS_MODW, MD_FADE, -63);
+        blocks(8);
+        check("MODW -> 1FADE -63 through the mix: the LFO fades in faster", t->lfo_fade > f0);
+    }
+    /* LFO1 -> 2RATE (the reported case): 2LFO's speed follows LFO1 */
+    fresh(0, 0);
+    t->p[P_L2RATE] = 20; t->p[P_L2SYNC] = 0;
+    t->p[P_LSYNC] = 0; t->p[P_LRATE] = 30;
+    slot(t, 0, MS_LFO, MD_RATE2, 63);
+    {
+        uint32_t i, lo = 0xFFFFFFFFu, hi = 0;
+        for (i = 0; i < 400u; i++) {
+            uint32_t r = lfo_run(t, 2, 1);
+            lo = r < lo ? r : lo;
+            hi = r > hi ? r : hi;
+        }
+        check("1LFO -> 2RATE: 2LFO's step per block follows LFO1 (slower and faster)", hi > lo * 2u);
+    }
+}
+
+
+/* 1.2.0: a DRUM track's sounds' DECAY and TUNE (DCYBD .. TUNCB): one sound's, not the others'; hidden on other engines;
+ * named the TR way, the kit's swaps too */
+static double drum_tail(track_t *t, uint32_t note)   /* a hit, then 150 ms: the tail's energy (after 30 ms) */
+{
+    uint32_t b, i; double e = 0; int32_t ob[2 * CTL];
+    trk_note_on(t, note, 110);
+    for (b = 0; b < 3u; b++) mix_block(ob, CTL);
+    trk_note_off(t, note);
+    for (b = 0; b < 300u; b++) { mix_block(ob, CTL); if (b > 45u) for (i = 0; i < CTL; i++) e += (double)ob[2 * i] * ob[2 * i]; }
+    return e;
+}
+static uint32_t drum_zc(track_t *t, uint32_t note)   /* a hit's first 40 ms: zero crossings (its pitch) */
+{
+    uint32_t b, i, z = 0; int32_t ob[2 * CTL], prev = 0;
+    trk_note_on(t, note, 110);
+    for (b = 0; b < 60u; b++) {
+        mix_block(ob, CTL);
+        for (i = 0; i < CTL; i++) { if ((ob[2 * i] < 0) != (prev < 0)) z++; prev = ob[2 * i]; }
+    }
+    trk_note_off(t, note);
+    return z;
+}
+static void test_drum_lanes(void)
+{
+    track_t *t = &trk[0];
+    uint32_t de = eng_by_name("DRUM");
+    double sd0, sdl, sdh, bd0, bdh;
+    uint32_t z0, zu, zk;
+    int32_t v, ok;
+    fresh(de, 0); sd0 = drum_tail(t, 38);
+    fresh(de, 0); t->mw = 127; slot(t, 0, MS_MODW, MD_LDEC1 + 1, -64); sdl = drum_tail(t, 38);
+    fresh(de, 0); t->mw = 127; slot(t, 0, MS_MODW, MD_LDEC1 + 1, 63); sdh = drum_tail(t, 38);
+    fresh(de, 0); bd0 = drum_tail(t, 36);
+    fresh(de, 0); t->mw = 127; slot(t, 0, MS_MODW, MD_LDEC1 + 1, 63); bdh = drum_tail(t, 36);
+    printf("mod:   the snare's tail %.3g, DCYSD -64 %.3g, +63 %.3g; the kick's %.3g, with DCYSD +63 %.3g\n", sd0, sdl, sdh, bd0, bdh);
+    check("DCYSD: the snare's tail shorter (-64) / longer (+63); the kick's untouched", sdl < sd0 * 0.5 && sdh > sd0 * 1.5 && bdh > bd0 * 0.99 && bdh < bd0 * 1.01);
+    fresh(de, 0); z0 = drum_zc(t, 45);
+    fresh(de, 0); t->mw = 127; slot(t, 0, MS_MODW, MD_LTUN1 + 5, 40); zu = drum_zc(t, 45);
+    fresh(de, 0); t->mw = 127; slot(t, 0, MS_MODW, MD_LTUN1, 40); zk = drum_zc(t, 45);
+    printf("mod:   the tom's zero crossings in 40 ms: %u, TUNTM +40 %u, TUNBD +40 %u\n", z0, zu, zk);
+    check("TUNTM: the tom higher (more zero crossings); TUNBD leaves the tom as it was", zu > z0 + z0 / 4u && zk == z0);
+    check("no offsets left after the blocks", !drum_mdec[0][1] && !drum_mtun[0][1]);
+    {   /* EDIT > PARTS (eng_drum.c drum_pt): the sound's own DECAY / TUNE, the same way; with the matrix's on top */
+        double pl, ph, pm; uint32_t pz;
+        fresh(de, 0); drum_pt[0][0][1] = 1; pl = drum_tail(t, 38);
+        fresh(de, 0); drum_pt[0][0][1] = 100; ph = drum_tail(t, 38);
+        fresh(de, 0); drum_pt[0][0][1] = 1; t->mw = 127; slot(t, 0, MS_MODW, MD_LDEC1 + 1, 63); pm = drum_tail(t, 38);
+        fresh(de, 0); drum_pt[0][0][1] = 0; drum_pt[0][1][5] = 85; pz = drum_zc(t, 45);
+        memset(drum_pt, 0, sizeof drum_pt);
+        printf("mod:   PARTS: the snare's tail DECAY 1 %% %.3g, 100 %% %.3g, 1 %% + DCYSD +63 %.3g; the tom's zero crossings TUNE 85 %% %u\n",
+               pl, ph, pm, pz);
+        check("PARTS: SD's DECAY 1 % shorter, 100 % longer; DCYSD adds to it; TM's TUNE 85 % higher", pl < sd0 * 0.5 &&
+              ph > sd0 * 1.5 && pm > pl * 1.5 && pz > z0 + z0 / 4u);
+    }
+    /* on another engine: nothing, and the knobs never offer them */
+    fresh(0, 0); t->mw = 127; slot(t, 0, MS_MODW, MD_LDEC1 + 1, 63); mod_begin(t);
+    ok = !drum_mdec[0][1];
+    if (MOD(t).on) mod_end(t);
+    song.sel = 0;
+    for (v = 0, ok &= 1; ; ) {                         /* every step of the DST knob from OFF, ANALOG: no drum one */
+        int32_t w = param_turn(&TP[P_M1DST], v, 1);
+        if (w == v) break;
+        ok &= !MD_LANE(w);
+        v = w;
+    }
+    check("ANALOG: a drum sound's destination does nothing and the DST knob never offers it", ok);
+    fresh(de, 0); song.sel = 0;
+    {
+        uint32_t n = 0;
+        for (v = 0; ; ) { int32_t w = param_turn(&TP[P_M1DST], v, 1); if (w == v) break; n += MD_LANE(w) != 0; v = w; }
+        check("DRUM: the DST knob offers all 16 (DCYBD .. TUNCB)", n == 16u);
+    }
+    ok = str_eq(mod_dst_name(t, MD_LDEC1), "DCYBD") && str_eq(mod_dst_name(t, MD_LTUN1 + 3), "TUNCH") &&
+         str_eq(mod_dst_name(t, MD_LDEC1 + 5), "DCYTM");
+    t->p[P_E0] = 6;                                     /* (KIT 66: a conga on the tom's lane) */
+    ok &= str_eq(mod_dst_name(t, MD_LDEC1 + 5), "DCYCG");
+    check("names the grid's way after DCY / TUN (DCYBD, TUNCH, DCYTM); a kit's conga: DCYCG", ok);
+}
+
 int main(int argc, char **argv)
 {
     test_off();
     test_math();
+    test_amts();
+    test_audit();
+    test_drum_lanes();
     test_midi();
     test_cost();
     if (argc > 1)

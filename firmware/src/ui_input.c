@@ -86,15 +86,21 @@ static int mom_turn(uint32_t k, int32_t s)
     int16_t *vp = 0;
     uint32_t i, g;
     const track_t *t = ui.home ? home_trk(k) : TSEL;     /* (HOME LEVELS: KNOB k is track k's) */
+    if (parts_home() || (!ui.home && pg->graph == GR_PARTS))   /* (PARTS' knobs: as ever, 3 % a detent) */
+        return 0;
     if (ui.home) {
         d = home_param(k, &vp);
     } else if (pg->scope == SC_TRK && !lock_held()) {  /* MIXER (#195): the selected track's LEVEL PAN FX% MUTE */
-        static const uint8_t MIX_ID[4] = {P_LEVEL, P_PAN, P_DIST, P_MUTE};  /* K3=FX%: P_DIST representative */
-        uint32_t id = (k & 3u) == 3u && pg->graph == GR_HOME_TRK ? P_SLEN :
-                      (k & 3u) == 2u && pg->graph == GR_HOME_TRK ? P_SOFF :
-                      MIX_ID[k & 3u];                             /* (TRACKS: K3=OFFS K4=LEN) */
-        vp = &TSEL->p[id];
-        d = &TP[id];
+        static const uint8_t MIX_ID[4] = {P_LEVEL, P_PAN, P_DIST, P_MUTE};
+        if (pg->graph == GR_HOME_TRK)                   /* TRACKS: QNTZ ROTA LEN edit the pattern: as ever */
+            return 0;
+        if ((k & 3u) == 2u) {                           /* K3 FX%: the multiplier itself (it turned the DIST send) */
+            vp = &trk_fx_pct[song.sel % NTRK];
+            d = &TP[P_DIST];                            /* (its range and format: 0..127, as MIXER shows it) */
+        } else {
+            vp = &TSEL->p[MIX_ID[k & 3u]];
+            d = &TP[MIX_ID[k & 3u]];
+        }
     } else {
         if (act_cols() || lock_held() || !(pg->scope == SC_TRACK || pg->scope == SC_ENGINE || pg->scope == SC_GLOBAL) ||
             pg->graph == GR_EVENTS || pg->graph == GR_SONG || pg->graph == GR_BROWSE || pg->graph == GR_USER ||
@@ -104,7 +110,8 @@ static int mom_turn(uint32_t k, int32_t s)
     }
     g = vp && vp >= song.g && vp < song.g + G_COUNT ? (uint32_t)(vp - song.g) : G_COUNT;
     if (!d || !vp || d->max == d->min ||
-        !((vp >= t->p && vp < t->p + P_COUNT) || (g <= G_CDEPTH && g != G_CLOCK) || g == G_RTYPE))
+        !((vp >= t->p && vp < t->p + P_COUNT) || (g <= G_CDEPTH && g != G_CLOCK) || g == G_RTYPE ||
+          (vp >= trk_fx_pct && vp < trk_fx_pct + NTRK)))
         return 0;                                      /* (only the values a sound and the FX are: no CLK, no actions) */
     for (i = 0; i < mom.n && mom.vp[i] != vp; i++)
         ;
@@ -311,7 +318,7 @@ static uint32_t step_leds(void)
  * dark; 0: the keys held and the notes playing, over the idle glow */
 static int keys_own(void)
 {
-    return (name_on() && !ui.menu) || ui.layer || grid_on()
+    return (name_on() && !ui.menu) || ui.layer || grid_on() || parts_on()
 #if FELUCCA_SLICE
            || (!ui.menu && !name_on() && slice_page_on())
 #endif
@@ -383,7 +390,7 @@ static uint32_t key_leds(uint32_t *br)                 /* (*br: a layer's keys t
     uint32_t c;
     if (br)
         *br = 0;
-    c = name_on() && !ui.menu ? name_leds() : ui.layer ? layer_leds(br) : grid_on() ? grid_leds() :
+    c = name_on() && !ui.menu ? name_leds() : ui.layer ? layer_leds(br) : grid_on() ? grid_leds() : parts_on() ? parts_leds(br) :
                  (fm1_in.notes & ~kb_layer) | play_leds() | step_leds() | (song_keys_on() ? song_leds() : 0u);
 #if FELUCCA_SLICE
     if (!ui.layer && !ui.menu && !name_on() && slice_page_on())
@@ -1113,6 +1120,10 @@ static void edit_param(uint32_t slot, int32_t steps)
         fop_knob(slot, steps);
         return;
     }
+    if (pg->graph == GR_PARTS) {                         /* PARTS (1.2.0): KNOB 1 the sound, 2..4 its DECAY TUNE LEVEL */
+        parts_knob(slot, steps);
+        return;
+    }
     if (pg->graph == GR_MOD && slot == 0u) {             /* MOD: KNOB 1 the slot, 2..4 its SRC DST AMT */
         mod_ui_slot = (uint8_t)clamp((int32_t)mod_ui_slot + (steps > 0 ? 1 : -1), 0, 3);
         return;
@@ -1713,7 +1724,9 @@ static void ui_input(void)
             rec_dtap_abort();
         }
     }
-    rec_dtap_tick();
+    if (rec == BT_TAP && !ui.menu && !ui.confirm && !name_on())   /* REC pressed in another layer (REC alone: */
+        rec_tap();                                      /* its layer's tap); nothing in the menu, a dialog or NAME */
+    rec_dtap_tick();                                    /* (v1.0.9 had lost the two lines above with this one) */
     if ((ui.menu || ui.confirm || name_on()) && ((pressed >> panel.btn[B_PLAY]) & 1u) &&
         (song.playing || chain_busy() || seq_counting()))
         transport_req = 2;                              /* PLAY stops a transport from the menu, a dialog, NAME (1.8;
@@ -1931,6 +1944,8 @@ static void ui_input(void)
         slice_keys_pick(notes);
 #endif
     lock_keys();                                        /* (a grid key on a hit let go: the hit goes) */
+    if (song.grid == 4u && !ui.layer)                   /* PARTS (1.2.0): a black key 1..8 picks its sound (and plays) */
+        parts_keys(notes);
     if (song.grid == 3u) {
         song_keys(notes);
     } else if (song.step_mode && !layer_set_open() && !ui.confirm) {   /* universal step entry: any page, any track */
@@ -1981,7 +1996,7 @@ static void ui_input(void)
                 ui.force = 1;                              /* update countdown */
             }
         }
-    } else if (song.grid) {
+    } else if (song.grid == 1u) {
         grid_keys(notes);
     } else if (song.seq_mode && cur_page()->graph == GR_ROLL) {   /* STEP */
         if (live_rec_sel() || !((song.rec >> song.sel) & 1u))   /* armed and playing: the keys record live, not
@@ -2045,12 +2060,14 @@ static void ui_input(void)
         }
         if (ui.home || pg->scope == SC_STEP || pg->scope == SC_TRK || page_desc(pg, k, &hv) ||
             ((pg->graph == GR_USER || pg->graph == GR_MOD || pg->graph == GR_PATS) && k == 0u)
-            || pg->graph == GR_SONG || (pg->graph == GR_SLICES && k < 2u) || fop_page(pg->graph)) {   /* (not an empty
+            || pg->graph == GR_SONG || pg->graph == GR_PARTS || (pg->graph == GR_SLICES && k < 2u) || fop_page(pg->graph)) {   /* (not an empty
                                                                                                           * column) */
             ui.hot_col = (uint8_t)k;
             ui.hot_t = 40;
         }
-        if (ui.home) {
+        if (parts_home()) {                             /* HOME on a DRUM track (1.2.0): PARTS' four */
+            parts_knob(k, s);
+        } else if (ui.home) {
             int16_t *vp;
             const param_desc_t *d = home_param(k, &vp);
             *vp = (int16_t)param_turn(d, *vp, accel(EN_K1 + k, s, d->fmt == F_ENUM ? 0 : d->max - d->min));

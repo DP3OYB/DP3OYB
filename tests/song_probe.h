@@ -10,12 +10,13 @@
 #else
 #define PROBE_ROW(s, r) ((chain_row_t){s, r})
 #endif
-#define SONG_PROBE_GOLDEN 0x676A420Du              /* the firmware before lanes (bddbbd8), 11026 blocks */
+#define SONG_PROBE_GOLDEN 0x4AA5FA7Bu              /* DP3OYB, six tracks (the firmware before lanes, bddbbd8, four: 0x676A420D); 11026 blocks either way */
 #define SONG_PROBE_BLOCKS 11026u
 static uint32_t song_probe_mix(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
 static uint32_t song_probe(uint32_t *blocks)
 {
-    static const int16_t LEN[2][NTRK] = {{16, 12, 7, 5}, {8, 16, 10, 3}}, DIV[2][NTRK] = {{2, 1, 2, 3}, {1, 2, 0, 2}};
+    static const int16_t LEN[2][NTRK] = {{16, 12, 7, 5, 9, 4}, {8, 16, 10, 3, 6, 12}},   /* (DP3OYB: T5 T6 too) */
+                         DIV[2][NTRK] = {{2, 1, 2, 3, 1, 2}, {1, 2, 0, 2, 3, 1}};
     uint32_t s, k, i, h = 2166136261u, n = 0;
     ui_power_on();
     for (s = 0; s < 2u; s++) {
@@ -32,7 +33,7 @@ static uint32_t song_probe(uint32_t *blocks)
             t->step[1].time = ST_TIE;
             t->p[P_SLEN] = LEN[s][k];
             t->p[P_SDIV] = DIV[s][k];
-            t->p[P_SGATE] = (int16_t)(40 + 20 * (int16_t)k);
+            t->p[P_SGATE] = (int16_t)(40 + 20 * (int16_t)(k % 4u));   /* (T5 T6: within 0..127) */
             motion_set_enabled(t, 1);
             motion_set_event(t, (uint32_t)(2u + s), P_REV, (int16_t)(20 + 30 * (int16_t)s + (int16_t)k));
         }

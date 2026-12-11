@@ -140,8 +140,9 @@ static uint64_t phrase_child(uint32_t e, uint32_t pi, void (*setup)(track_t *t))
 /* ------------------------------------------------------------------ 1 --- */
 static void test_matrix(void)
 {
-    static const char *const SRC_V12[] = {"OFF", "LFO", "ENV", "VEL", "KEY", "RAND", "MODW", "AT", "EXPR"};
-    static const char *const DST_V12[] = {"OFF", "PITCH", "CUT", "SHP", "AMP", "PAN", "DIST", "CHO", "DLY", "REV", "RATE",
+    /* (DP3OYB renamed LFO 1RATE: there is a second LFO; the values keep their meaning) */
+    static const char *const SRC_V12[] = {"OFF", "1LFO", "ENV", "VEL", "KEY", "RAND", "MODW", "AT", "EXPR"};
+    static const char *const DST_V12[] = {"OFF", "PITCH", "CUT", "SHP", "AMP", "PAN", "DIST", "CHO", "DLY", "REV", "1RATE",
                                           "VIB", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8"};
     track_t *t = &trk[0];
     uint32_t i, k, steps = 0, changes_in_cycle = 0, pos = 0, neg = 0, same_as_wave = 1;
@@ -153,16 +154,18 @@ static void test_matrix(void)
     for (i = 0; i < NELEM(DST_V12); i++)
         ok &= str_eq(N_MDST[i], DST_V12[i]);
     check("SRC / DST lists only grew: every stored value keeps its name (S&H SLEW, DEPTH appended)",
-          ok && MS_SH == 9 && MS_SLEW == 10 && MS_N == 11 && MD_DEPTH == 20 && MD_N == 23 /* (1.5.6: VEL TIME, #213) */ &&
-          str_eq(N_MSRC[MS_SH], "S&H") && str_eq(N_MSRC[MS_SLEW], "SLEW") && str_eq(N_MDST[MD_DEPTH], "DEPTH") &&
+          ok && MS_SH == 9 && MS_SLEW == 10 && MS_LFO2 == 11 && MS_N == 12 && MD_DEPTH == 20 &&
+          MD_N == 49 /* (1.5.6: VEL TIME, #213; DP3OYB: LFO2, ATK DEC SUS REL RATE2 FADE; 1.2.0: MOD1..MOD4, DCYBD .. TUNCB appended) */ &&
+          str_eq(N_MSRC[MS_SH], "S&H") && str_eq(N_MSRC[MS_SLEW], "SLEW") && str_eq(N_MDST[MD_DEPTH], "1AMT") &&
           TP[P_M1SRC].max == MS_N - 1 && TP[P_M1DST].max == MD_N - 1);
-    check("DST names: DEPTH is not an engine parameter (E1..E8 only)", str_eq(mod_dst_name(t, MD_DEPTH), "DEPTH") &&
+    check("DST names: DEPTH (1AMT, DP3OYB) is not an engine parameter (E1..E8 only)", str_eq(mod_dst_name(t, MD_DEPTH), "1AMT") &&
           !MD_ENGINE(MD_DEPTH) && MD_ENGINE(MD_E1 + 7));
 
     /* S&H and SLEW over a few LFO cycles: one value per cycle, the steps at the wraps; SLEW continuous */
     fresh(0, 0);
     t->p[P_LRATE] = 90;                                   /* a few Hz */
     t->p[P_LWAVE] = 4;                                    /* S&H: the LFO's own value is the same random */
+    t->p[P_LPOL] = 0;                                     /* (POL BI; DP3OYB's default is UNI) */
     trk_note_on(t, 60, 100);
     blocks(1);
     prev_sh = mod_sh(t);
@@ -269,7 +272,7 @@ static void test_matrix(void)
     mod_begin(t);
     check("no DEPTH slot: the LFO untouched (track_render leaves it alone)", MOD(t).ldep == 32767);
     mod_end(t);
-    slot(t, 0, 11, MD_CUT, 40);                           /* past the lists: nothing */
+    slot(t, 0, MS_N, MD_CUT, 40);                         /* past the lists: nothing */
     slot(t, 1, MS_LFO, MD_N, 40);
     mod_begin(t);
     check("a SRC / DST past the lists does nothing", MOD(t).cut == 0 && MOD(t).nk == 0 && MOD(t).nv == 0);
@@ -510,9 +513,9 @@ static void test_spread(void)
     uint64_t h1, h2;
     char msg[200];
 
-    check("SPRD: a track parameter 0..127, default 0 (as before), id 95 (1.5: the INSERT, TYPE and ESYNC after it; 1.8 AFTERTOUCH: P_E0 106, P_COUNT 114)",
-          TP[P_SPRD].min == 0 && TP[P_SPRD].max == 127 && TP[P_SPRD].def == 0 && P_SPRD == 95 && P_SPRD + 11 == P_E0 &&
-          P_E0 == 106 && P_COUNT == 114 && str_eq(TP[P_SPRD].label, "SPRD") && motion_param(P_SPRD));
+    check("SPRD: a track parameter 0..127, default 0 (as before), id 95 (1.5: the INSERT, TYPE and ESYNC after it; 1.8 AFTERTOUCH; DP3OYB: P_E0 112, P_COUNT 120)",
+          TP[P_SPRD].min == 0 && TP[P_SPRD].max == 127 && TP[P_SPRD].def == 0 && P_SPRD == 95 && P_SPRD + 17 == P_E0 &&
+          P_E0 == 112 && P_COUNT == 120 && str_eq(TP[P_SPRD].label, "SPRD") && motion_param(P_SPRD));
     h1 = phrase_child(0, 1, sp_mono0);
     h2 = phrase_child(0, 1, sp_mono127);
     check("MONO: SPRD 127 plays bit for bit as SPRD 0 (one voice: on PAN)", h1 && h1 == h2);

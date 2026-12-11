@@ -7,10 +7,14 @@
  *              keys' effects are the user's (1.2): a white key held in the layer (FX held or locked) + PRESETS turned
  *              steps that key through NONE and the effects (it holds the new one at once), EDIT puts the key's default
  *              back; kept with the settings (fx_keys) when the layer closes
- *   GLO  SET   black keys 1..4 (F#3 G#3 A#3 C#4) T1..T4 MUTE (latched; lit = sounding), F3..B3 SOLO T1..T4 while
- *              held (HOLD cells, a corner triangle), C4 UNMUTE ALL, D4 MIDI LEARN on / off (1.5, midi_learn.c), E4 FILL
- *              while held (1.5.5, #209: the steps' FILL / !FILL conditions, seq.c seq_fill; HOLD), F4 TAP
- *              tempo; KNOB 1..4 T1..T4 LEVEL;
+ *   GLO  SET   four groups of neighbouring keys, black and white alike, a key between groups doing nothing (GK_*):
+ *              PART F3..A#3 T1..T6 MUTE (latched; lit = sounding); B3 none; FUNC C4 MIDI LEARN on / off (1.5,
+ *              midi_learn.c), C#4 FILL while held (1.5.5, #209: the steps' FILL / !FILL conditions, seq.c seq_fill),
+ *              D4 TAP tempo, D#4 STOP; E4 none; SOLO F4..A#4 T1..T6 while held; B4 none; DRUM C5..G5 the MUTE of the
+ *              lanes KICK .. BELL (eng_drum.c drum_mute; latched, lit = sounding) of a DRUM track, whichever track is
+ *              selected (glo_drum: the selected one if DRUM, else the DRUM one selected last, else the first; none:
+ *              dark); KNOB 1..4 the selected track's engine knobs (HOME's four, TWIDDLE); OCT- puts back the mutes,
+ *              the lanes' mutes, the tempo and the knobs as the layer opened;
  *              GLO + PLAY: from the top without stopping
  *   SCL  SET   any key: its note name is ROOT; KNOB 1..4 ROOT SCL CHRD VOIC (LY_SCL: the SCL page's first two,
  *              the CHORD page's two; QNT TRN stay on SCL); the LEDs show the root lit and the scale's notes breathing
@@ -19,8 +23,8 @@
  *              the next CLEAN INIT (LY_CLEAN: F5, 1.5.5)
  *              (the dialog); KNOB 1 ENG, 2 No. (the engine's sounds), 3 FAV. Sound loads as on PRESETS: the steps
  *              stay, SAVE held undoes, the editor gets RELOAD; they apply while playing too. 1.4.1: the black keys
- *              the selected track's engine's quick actions (EQA below: DRUM 1..8 its lanes' MUTE; other engines
- *              none yet, the keys dark)
+ *              the selected track's engine's quick actions (EQA below; none now: DRUM's lane mutes moved to GLO,
+ *              the keys dark)
  *   SEQ  SET   (1.2, on every page; up to 1.1.5 SEQ held opened SONG) TOOLS: the white keys from F3 the sequence tools
  *              (ui_tools.c: CLEAR, REVERSE, SHIFT < >, RANDOM, COOK, 1.5.5 EUCLID (F4) DOUBLE HALF (D5 E5); on a DRUM track BEAT and the
  *              lane's CLEAR REVERSE FILL RANDOM), black keys 1..8 the lane (DRUM); KNOB 1..4 LEN DIV SWING GATE (the
@@ -93,12 +97,14 @@ static struct {
     uint8_t cook;                      /* SEQ: COOK pressed since it opened */
     uint8_t rp_dirty;                  /* REC: a setting changed (settings_save when the layer lets go); FX: the key map */
     uint8_t fxk;                       /* FX: the white key pressed last in the layer (+ 1; 0 none): PRESETS assigns it */
-    uint8_t mute[NPART];               /* EDIT: the DRUM lanes' mutes when it opened (eng_drum.c drum_mute; OCT-) */
+    uint8_t mute[NPART];               /* GLO: the DRUM lanes' mutes when it opened (eng_drum.c drum_mute; OCT-) */
+    uint8_t drum;                      /* GLO: the DRUM track selected last (+ 1; 0 none yet): glo_drum */
     uint32_t eqh;                      /* EDIT: the keys (bits 0..26) of the HOLD quick actions held */
-    int16_t v[9];                      /* the values when it opened: GLO mutes[0..NTRK-1], BPM[NTRK]; SCL ROOT..TRN, CHRD VOIC;
+    int16_t v[NTRK + 5];               /* the values when it opened: GLO mutes[0..NTRK-1], BPM[NTRK], its 4 knobs' after (DP3OYB:
+                                        * TWIDDLE); SCL ROOT..TRN, CHRD VOIC;
                                         * SEQ LEN DIV SWING GATE; REC the settings (ui_rec_prefs) */
     uint32_t solo;                     /* GLO: the keys held that solo */
-    uint32_t fill;                     /* GLO: the keys held that FILL (E4; 1.5.5) */
+    uint32_t fill;                     /* GLO: the keys held that FILL (C#4; 1.5.5) */
     uint32_t tap[4];                   /* GLO TAP: the last taps (fm1_ms) */
     uint8_t ntap;
     uint8_t quiet;                     /* #39: a layer closed after it opened: KNOB 1..4 do nothing until quiet_t + */
@@ -185,6 +191,7 @@ static void layer_let_go(uint32_t quiet)
     ui.ly = 0;
     ui.lock = 0;
     lys.dtap = 0;
+    ui.home_locked = 0;                                 /* (its lock is over: a HOME tap goes HOME again) */
 }
 
 /* #83, each pass before the layer's buttons are read: a locked layer closes. Its own button pressed: the lock goes,
@@ -208,6 +215,7 @@ static int layer_locked(void) { return ui.lock && ui.layer == ui.lock; }   /* (t
 
 static void layer_opened(uint32_t l);
 /* #83: the second tap of a double tap: the page the first one left comes back, and the layer locks open over it */
+static void rec_dtap_abort(void);
 static void layer_lock(uint32_t l, uint32_t now)
 {
     ui.home = lys.nv.home;
@@ -220,6 +228,7 @@ static void layer_lock(uint32_t l, uint32_t now)
         ui.msg_t = 0;                                   /* (the first tap's "HOLD [..] QUICK", REC's) */
     if (l == LAYER_REC) {                               /* REC: the arming as before the first tap, and the */
         song.rec = lys.nv.rec;                          /* transport it started stopped again */
+        rec_dtap_abort();                               /* (nor the PLAY that tap held back, 400 ms on) */
         if (lys.nv.go && transport_req == 1u)
             transport_req = 0;
         else if (lys.nv.go && (song.playing || seq_counting()))
@@ -262,6 +271,10 @@ static void layer_opened(uint32_t l)
         for (k = 0; k < NTRK; k++)
             lys.v[k] = trk[k].p[P_MUTE];
         lys.v[NTRK] = song.g[G_BPM];
+        for (k = 0; k < 4u; k++) {                      /* (TWIDDLE: the selected track's engine knobs, as OCT- puts back) */
+            int16_t *vp;
+            lys.v[NTRK + 1u + k] = home_param(k, &vp) && vp ? *vp : 0;
+        }
     } else {
         lys.v[8] = song.g[G_BPM];
     }
@@ -328,7 +341,8 @@ static uint8_t rec_dtap_pending, rec_dtap_play, rec_dtap_step;
 
 static void rec_dtap_tick(void)
 {
-    if (rec_dtap_pending && fm1_ms - rec_dtap_ms >= 400u) {
+    if (rec_dtap_pending && fm1_ms - rec_dtap_ms >= 400u &&
+        !(fm1_in.buttons & (1u << panel.btn[B_REC]))) {  /* (REC down again: maybe a tap then hold's lock, wait) */
         rec_dtap_pending = 0;
         if (rec_dtap_step) {           /* deferred rec_tap from a single tap while step_mode was on */
             rec_dtap_step = 0;
@@ -354,6 +368,12 @@ static void rec_dtap_abort(void)   /* call when step_mode is cleared externally 
 static void layer_tap(uint32_t l)
 {
     uint8_t m = ui.msg_t;
+    lys.nv.home = ui.home;                              /* (#83: the page this tap leaves, for a tap then hold's lock; */
+    lys.nv.page = ui.page;                              /* DP3OYB lost these: a lock opened over page 0, ENV) */
+    lys.nv.act = ui.act;
+    lys.nv.seq = song.seq_mode;
+    lys.nv.rec = song.rec;                              /* (REC: the arming before its tap) */
+    memcpy(lys.nv.fam, ui.fam_last, sizeof lys.nv.fam);
     if (l == LAYER_REC) {
         if (rec_dtap_pending && fm1_ms - rec_dtap_ms < 400u) {
             /* second tap within 400 ms */
@@ -395,6 +415,8 @@ static void layer_tap(uint32_t l)
         page_tap(LAYERS[l].btn);
     }
     lys.dt_hint = 0;
+    if (l == LAYER_EDIT && !ui.home && (cur_page()->graph == GR_USER || cur_page()->graph == GR_SLOTS))
+        return;                                         /* (EDIT renames there: its "EMPTY SLOT", said before, stays) */
     if (!((layer_seen >> l) & 1u) && ui.msg_t == m && !name_on() && !ui.confirm && !ui.menu) {
         ui_say("HOLD [", KC[LY_KC[l]].label);
         str_cpy(ui.msg + str_len(ui.msg), "] QUICK", sizeof ui.msg - str_len(ui.msg));
@@ -605,10 +627,8 @@ static void fx_default(void)
  * offers there: EQA, per engine up to 11, black key n the n-th; past them (and on an engine with none) a key is dark
  * and does nothing. An action: its cell's name, HOLD (on while its key is held: act down, then up; a corner triangle,
  * breathes) or SET (act on each press), its handler and its LED (on: lit). They are performance state: no sound load,
- * no undo copy, not recorded; OCT- puts back what they changed since the layer opened (eqa_put_back). A new engine's
- * actions: a table and its row in EQA, and what OCT- puts back in eqa_put_back.
- *   DRUM  1..8 MUTE of the lanes KICK .. BELL (eng_drum.c drum_mute; the cells the kit's names), latched: lit =
- *         sounding, dark = muted (as GLO's track mutes); the cell of a muted lane as a muted track's (KEY) */
+ * no undo copy, not recorded. A new engine's actions: a table and its row in EQA (OCT- in EDIT puts back nothing of
+ * theirs yet). None now: DRUM's lane mutes (1.4.1 .. 1.2.0) are GLO's DRUM keys, for any track selected (glo_drum) */
 enum { EQ_SHOW_SEL, EQ_SHOW_MUTE };                /* the cell: on = the selection's fill; on = idle, off = KEY */
 typedef struct {
     uint8_t kind, show, arg;                       /* LK_HOLD / LK_SET, EQ_SHOW_*, the handler's argument */
@@ -618,22 +638,49 @@ typedef struct {
 } eqa_t;
 typedef struct { uint8_t eng, n; const eqa_t *a; } eqa_set_t;
 
-static void eqa_drum_mute(track_t *t, uint32_t l, uint32_t down)
-{
-    uint32_t k = trk_index(t) % NPART;
-    if (!down)
-        return;
-    drum_mute[k] ^= (uint8_t)(1u << l);
-    ui_say(drum_lane_name(t, l), (drum_mute[k] >> l) & 1u ? " MUTED" : " ON");
-}
-static uint32_t eqa_drum_on(const track_t *t, uint32_t l) { return !((drum_mute[trk_index(t) % NPART] >> l) & 1u); }
-#define EQA_LANE(l) {LK_SET, EQ_SHOW_MUTE, l, drum_lane_abbr, eqa_drum_mute, eqa_drum_on}
-static const eqa_t EQA_DRUM[NLANE] = {EQA_LANE(0), EQA_LANE(1), EQA_LANE(2), EQA_LANE(3), EQA_LANE(4), EQA_LANE(5),
-    EQA_LANE(6), EQA_LANE(7)};
 static const eqa_set_t EQA[] = {
-    {ENGI_DRUM, NLANE, EQA_DRUM},
+    {NENGINES, 0, 0},                              /* (no engine's: none has quick actions now) */
 };
-typedef char eqa_fits[NLANE <= 11 ? 1 : -1];       /* (11 black keys) */
+
+/* GLO's groups (k: 0 = F3 .. 26 = G5): PART 6 keys, a key between, FUNC 4, a key, SOLO 6, a key, DRUM 8 */
+#define GK_PART 0u
+#define GK_FUNC 7u                                 /* C4 LEARN, C#4 FILL, D4 TAP, D#4 STOP */
+#define GK_SOLO 12u
+#define GK_DRUM 19u
+enum { GF_LEARN, GF_FILL, GF_TAP, GF_STOP, GF_N };
+typedef char glo_fits[GK_DRUM + NLANE == 27u && GK_SOLO + NTRK + 1u == GK_DRUM ? 1 : -1];
+/* the DRUM track GLO's DRUM keys mute the lanes of: the selected track if it is one, else the one selected last
+ * (lys.drum, layer_keys), else the first; -1 none */
+static int32_t glo_drum(void)
+{
+    uint32_t i;
+    if (drum_track(TSEL))
+        return (int32_t)song.sel;
+    if (lys.drum && lys.drum <= NTRK && drum_track(&trk[lys.drum - 1u]))
+        return (int32_t)lys.drum - 1;
+    for (i = 0; i < NTRK; i++)
+        if (drum_track(&trk[i]))
+            return (int32_t)i;
+    return -1;
+}
+/* the lanes a DRUM key can mute on track t: those its steps strike, and those muted (to unmute them) */
+static uint32_t glo_lanes(const track_t *t)
+{
+    uint32_t m = drum_mute[trk_index(t) % NPART], i;
+    for (i = 0; i < NSTEP; i++)
+        m |= step_lanes(&t->step[i]);
+    return m & ((1u << NLANE) - 1u);
+}
+static void glo_lane(uint32_t l)                   /* a DRUM key: its lane's MUTE on glo_drum's track */
+{
+    int32_t d = glo_drum();
+    track_t *t;
+    if (d < 0 || !((glo_lanes(&trk[d]) >> l) & 1u))
+        return;
+    t = &trk[d];
+    drum_mute[d % NPART] ^= (uint8_t)(1u << l);
+    ui_say(drum_lane_name(t, l), (drum_mute[d % NPART] >> l) & 1u ? " MUTED" : " ON");
+}
 
 static uint32_t eqa_count(const track_t *t)        /* the actions of t's engine (black keys 1..n) */
 {
@@ -674,8 +721,8 @@ static void eqa_release(void)
             ui.force = 1;
         }
 }
-/* OCT- in the EDIT layer: the actions' state as the layer opened (1 = something changed) */
-static int eqa_put_back(void)
+/* OCT- in the GLO layer: the lanes' mutes as the layer opened (1 = something changed) */
+static int glo_lanes_put_back(void)
 {
     int d = memcmp(drum_mute, lys.mute, sizeof drum_mute) != 0;
     memcpy(drum_mute, lys.mute, sizeof drum_mute);
@@ -695,26 +742,24 @@ static uint32_t eqa_sig(void)
 /* a key pressed in layer l (k: 0 = F3 .. 26 = G5) */
 static void layer_key(uint32_t l, uint32_t k)
 {
-    uint32_t p = key_place(k), i;
+    uint32_t p = key_place(k);
     if (l == LAYER_FX) {
         if (!key_black(k) && p < PF_KEYS)
             lys.fxk = (uint8_t)(k + 1u);                /* (PRESETS assigns it while held) */
     } else if (l == LAYER_GLO) {
-        if (key_black(k)) {
-            if (p < NTRK)
-                trk[p].p[P_MUTE] = (int16_t)!trk[p].p[P_MUTE];
-        } else if (p < NTRK) {
-            lys.solo |= 1u << k;                        /* (layer_masks: perf_solo while held) */
-        } else if (p == 7u) {
-            for (i = 0; i < NTRK; i++)
-                trk[i].p[P_MUTE] = 0;                  /* ALL: unmute all */
-        } else if (p == 8u) {
-            ml_toggle();                                /* LRN: MIDI LEARN on / off */
-        } else if (p == 9u) {
+        if (k < GK_PART + NTRK) {
+            trk[k - GK_PART].p[P_MUTE] = (int16_t)!trk[k - GK_PART].p[P_MUTE];   /* PART: MUTE */
+        } else if (k >= GK_SOLO && k < GK_SOLO + NTRK) {
+            lys.solo |= 1u << k;                        /* SOLO while held (layer_keys: perf_solo) */
+        } else if (k >= GK_DRUM) {
+            glo_lane(k - GK_DRUM);                      /* DRUM: the lane's MUTE */
+        } else if (k == GK_FUNC + GF_LEARN) {
+            ml_toggle();                                /* MIDI LEARN on / off */
+        } else if (k == GK_FUNC + GF_FILL) {
             lys.fill |= 1u << k;                        /* FILL while held */
-        } else if (p == 10u) {
+        } else if (k == GK_FUNC + GF_TAP) {
             glo_tap();                                  /* TAP tempo */
-        } else if (p == 11u) {
+        } else if (k == GK_FUNC + GF_STOP) {
             if (song.playing || chain_busy()) seq_stop();   /* STOP sequence */
         }
     } else if (l == LAYER_SCL) {
@@ -759,10 +804,12 @@ static void layer_keys(uint32_t keys)
         seq_fill = (uint8_t)(lys.fill != 0u);
         ui.force = 1;
     }
-    for (k = 0; k < 27u; k++)
+    for (k = GK_SOLO; k < GK_SOLO + NTRK; k++)
         if ((lys.solo >> k) & 1u)
-            s |= 1u << key_place(k);
+            s |= 1u << (k - GK_SOLO);
     perf_solo = (uint8_t)s;
+    if (drum_track(TSEL))
+        lys.drum = (uint8_t)(song.sel + 1u);           /* (GLO's DRUM keys: the DRUM track selected last) */
 }
 
 /* KNOB 1..4 in the open layer: its own (FX macros, GLO levels, EDIT's sound), else the four of its page */
@@ -850,12 +897,9 @@ static uint32_t layer_oct(uint32_t pressed, uint32_t oct)
             perf_k[0] = perf_k[1] = perf_k[2] = perf_k[3] = 0;
             ui_message("FX ALL OFF");
         } else if (lys.l == LAYER_EDIT) {
-            uint32_t ld = lys.loaded;
-            if (ld)
+            if (lys.loaded)
                 undo_swap();                            /* (the copy from its first load) */
             lys.loaded = 0;
-            if (eqa_put_back() && !ld)                  /* (the quick actions: the lanes' mutes) */
-                ui_message("MUTES PUT BACK");
         } else if (lys.l == LAYER_SEQ || lys.l == LAYER_REC) {
             track_t *t = &trk[lys.trk % NTRK];
             if (lys.loaded && chain_busy()) {
@@ -882,7 +926,14 @@ static uint32_t layer_oct(uint32_t pressed, uint32_t oct)
         } else if (lys.l == LAYER_GLO) {
             for (k = 0; k < NTRK; k++)
                 trk[k].p[P_MUTE] = lys.v[k];
+            glo_lanes_put_back();                       /* (the DRUM lanes' mutes) */
             song.g[G_BPM] = lys.v[NTRK];
+            if (song.sel == lys.trk)                    /* (the knobs it twiddled, on the track it opened on) */
+                for (k = 0; k < 4u; k++) {
+                    int16_t *vp;
+                    if (home_param(k, &vp) && vp)
+                        *vp = lys.v[NTRK + 1u + k];
+                }
             ui_message("MIX PUT BACK");
         } else {
             for (k = 0; k < 4u; k++)
@@ -900,6 +951,19 @@ static uint32_t layer_oct(uint32_t pressed, uint32_t oct)
 /* lit = in effect now (held, the value, a track sounding), breathing = can be pressed (*br: dark .. ~60 % and
  * back, ~1.1 s, bsp/boards/fm1/fm1_input.h fm1_led_breath; was a hard 250 ms blink, #119), dark = nothing there */
 static int glo_sounding(uint32_t t) { return !trk[t].p[P_MUTE] && (!perf_solo || ((perf_solo >> t) & 1u)); }
+/* GLO key k's LED: PART a track sounding, SOLO held, LEARN on, FILL held, DRUM a lane sounding (one it can mute) */
+static uint32_t glo_key_on(uint32_t k)
+{
+    int32_t d;
+    if (k < GK_PART + NTRK)
+        return (uint32_t)glo_sounding(k - GK_PART);
+    if (k >= GK_SOLO && k < GK_SOLO + NTRK)
+        return (lys.solo >> k) & 1u;
+    if (k >= GK_DRUM)
+        return (d = glo_drum()) >= 0 && ((glo_lanes(&trk[d]) >> (k - GK_DRUM)) & 1u) &&
+               !((drum_mute[d % NPART] >> (k - GK_DRUM)) & 1u);
+    return (k == GK_FUNC + GF_LEARN && ui.ml.on) || (k == GK_FUNC + GF_FILL && seq_fill);
+}
 static int rec_clearable(void) { return !seq_is_empty(TSEL) || motion_count(TSEL) != 0u; }
 static uint32_t layer_leds(uint32_t *br)
 {
@@ -912,10 +976,10 @@ static uint32_t layer_leds(uint32_t *br)
             e = perf_key(k);
             can = e < PF_N && ((ok >> e) & 1u);
             on = can && ((held >> e) & 1u);
-        } else if (l == LAYER_GLO) {                    /* sounding lit; SOLO held lit, fn keys breathe */
-            on = b ? p < NTRK && glo_sounding(p) : (p < NTRK && ((lys.solo >> k) & 1u)) || (p == 8u && ui.ml.on) ||
-                 (p == 9u && seq_fill);
-            can = !b && (p < NTRK || p == 7u || p == 8u || p == 9u || (p == 10u && !song.g[G_CLOCK]) || p == 11u);
+        } else if (l == LAYER_GLO) {                    /* PART, DRUM: sounding lit, muted dark; SOLO held lit, FUNC */
+            on = glo_key_on(k);                         /* lit when on; SOLO, FUNC breathe */
+            can = (k >= GK_SOLO && k < GK_SOLO + NTRK) || (k >= GK_FUNC && k < GK_FUNC + GF_N &&
+                  (k != GK_FUNC + GF_TAP || !song.g[G_CLOCK]));
         } else if (l == LAYER_SCL) {                    /* the root lit, the scale's notes breathe */
             e = (k + 5u + 12u - root) % 12u;
             on = e == 0u;
@@ -1017,7 +1081,9 @@ static void lcellw(int32_t x, int32_t y, int32_t w, int32_t h, const char *note,
         GFX_HOOK_ALIGN(x, 0, x + w, 0, AL_H | AL_PASS, "layer cell icon / name centred across");
         cv_text_in(x, t + 22 - AF_S_CAP_Y, w, &AF_S, name, ink, fill);
     } else if (name && h > 24) {                           /* the same, 12 px, 2 px between (the icon at a side) */
-        int32_t t = y + HALF_UP(h - (12 + 2 + AF_S_CAP_H));
+        int32_t ib[4], t;                                  /* (the block's ink centred: the icon's own ink, from */
+        icon_ink(12, icon, ib);                            /* row ib[1] of its cell, to the name's capitals' bottom) */
+        t = y + HALF_UP(h - (12 + 2 + AF_S_CAP_H) - ib[1]);
         GFX_HOOK_ALIGN(0, y, 0, y + h, AL_V | AL_N(2), "layer cell icon + name centred up/down");
         cv_icon_on(note ? x + w - 17 : x + 5, t, 12, icon, ink, fill);
         GFX_HOOK_ALIGN(x, 0, x + w, 0, AL_H | AL_PASS, "layer cell icon / name centred across");
@@ -1036,8 +1102,10 @@ static void lcellw(int32_t x, int32_t y, int32_t w, int32_t h, const char *note,
             cv_text_r(x + w - 5, y + CAP_IN(S, h), &AF_S, name, ink, fill);
         }
     } else if (!name) {                                    /* (an empty name: the note alone) */
-        GFX_HOOK_ALIGN(0, y, 0, y + h, AL_V, "layer key cell icon / name centred up/down");
-        cv_icon_in(x + w - 31, y, 0, h, 12, icon, ink, fill);
+        if (w >= 50) {                                     /* (a narrow cell, DP3OYB's six mutes: icon2 only) */
+            GFX_HOOK_ALIGN(0, y, 0, y + h, AL_V, "layer key cell icon / name centred up/down");
+            cv_icon_in(x + w - 31, y, 0, h, 12, icon, ink, fill);
+        }
         GFX_HOOK_ALIGN(0, y, 0, y + h, AL_V, "layer key cell icon / name centred up/down");
         cv_icon_in(x + w - 17, y, 0, h, 12, icon2, ink, fill);
     }
@@ -1054,50 +1122,6 @@ static void lcell(int32_t x, int32_t y, int32_t h, const char *note, uint32_t ic
 }
 static void bnote(char *n, uint32_t t) { n[0] = B_NOTE[t]; n[1] = '#'; n[2] = 0; }
 
-/* mini piano key map: 65×9 px. bmask = active black keys (bit0=F#3..10=F#5); wmask = active white keys (bit0=F3..15=G5) */
-static void draw_key_map(int32_t x0, int32_t y0, uint32_t bmask, uint32_t wmask)
-{
-    static const int8_t  GSTART[5] = {2, 18, 30, 46, 58};
-    static const uint8_t GNKEYS[5] = {3,  2,  3,  2,  1};
-    static const uint8_t GBIT[5]   = {0,  3,  5,  8, 10};
-    uint32_t g, k, n;
-    cv_rect(x0,      y0 + 4, 65, 1, T_MID);             /* white area: top border */
-    cv_rect(x0,      y0 + 8, 65, 1, T_MID);             /* bottom border */
-    cv_rect(x0,      y0 + 5,  1, 3, T_MID);             /* left edge */
-    cv_rect(x0 + 64, y0 + 5,  1, 3, T_MID);             /* right edge */
-    for (k = 1; k < 16u; k++)
-        cv_rect(x0 + (int32_t)k * 4, y0 + 5, 1, 3, T_MID);  /* 15 dividers */
-    for (k = 0; k < 16u; k++)
-        if ((wmask >> k) & 1u)
-            cv_rect(x0 + (int32_t)k * 4 + 1, y0 + 5, 3, 3, T_TEXT);
-    for (g = 0; g < 5u; g++) {
-        int32_t gx = x0 + GSTART[g];
-        n = GNKEYS[g];
-        cv_rect(gx,                     y0,     (int32_t)(4 * n + 1), 1, T_MID);  /* top border */
-        cv_rect(gx,                     y0 + 1, 1,                    3, T_MID);  /* left edge */
-        cv_rect(gx + (int32_t)(4 * n), y0 + 1, 1,                    3, T_MID);  /* right edge */
-        for (k = 1; k < n; k++)
-            cv_rect(gx + (int32_t)k * 4, y0 + 1, 1, 3, T_MID);                  /* dividers */
-        for (k = 0; k < n; k++)
-            if ((bmask >> (GBIT[g] + k)) & 1u)
-                cv_rect(gx + (int32_t)k * 4 + 1, y0 + 1, 3, 3, T_TEXT);         /* active key */
-    }
-}
-
-/* a tile showing a centred number label — used for PART and SOLO tiles */
-static void lcell_num(int32_t x, int32_t y, int32_t w, int32_t h, const char *num, uint32_t st, int tri)
-{
-    uint16_t ink, fill = lc_fill(st, &ink);
-    fill = lc_box(x, y, w, h, fill);
-    GFX_HOOK_ALIGN(x, y, x + w, y + h, AL_HV, "glo tile number centred");
-    cv_text_in(x, y + CAP_IN(S, h), w, &AF_S, num, ink, fill);
-    if (tri) {
-        int32_t j;
-        for (j = 0; j < 4; j++)
-            cv_rect(x + w - 7 + j, y + 2 + j, 4 - j, 1, ink);
-    }
-}
-
 static void layer_fx(void)
 {
     uint32_t held = perf_kill ? 0u : perf_held | perf_latched, act = perf_act, ok = perf_avail(), p, e, st;
@@ -1111,38 +1135,92 @@ static void layer_fx(void)
         lcell(LC_X(p % 4u), 4 + (LF_H + 4) * (int32_t)(p / 4u), LF_H, n, 0, 0, e < PF_NFX ? PF_CELL[e] : "",
               st | (p & 1u ? LS_ALT : 0u), 0);           /* (#173: the 2nd and 4th columns' idle cells their own fill) */
     }
-    for (e = 0; e < NTRK; e++) {                        /* the mutes of the black keys 1..4 */
+    for (e = 0; e < NTRK; e++) {                        /* the mutes of the black keys 1..6 (DP3OYB: six 36 px cells, as
+                                                         * GLO's: the note and the track; muted: the MUTE fill) */
         bnote(n, e);
-        lcell(LC_X(e), LM_Y, LM_H, n, ICON_MUTE, trk_icon(e, 0), 0, (held >> (PF_M1 + e)) & 1u ? LS_MUTE : LS_OFF, 0);
+        lcellw(6 + 39 * (int32_t)e, LM_Y, 36, LM_H, n, ICON_MUTE, trk_icon(e, 0), 0,
+               (held >> (PF_M1 + e)) & 1u ? LS_MUTE : LS_OFF, 0);
     }
+}
+/* GLO (DP3OYB 1.2.0): its four groups left to right, as the keys lie: over each its title (DRUM: the track its keys
+ * mute), the name of each key in it turned a quarter left (a column 9 px a key: the sound, the function, the lane),
+ * and under them the map of the keys (GLO_MAP: the user's drawing, a text bitmap, 240 x 38 at GM_Y): each key's
+ * box where it lies on the keyboard (black keys the upper row, the keys between groups left out), a bracket under
+ * each group and a 1 px line from it towards the group's keys on the panel. A key's box is filled with what it
+ * does now: held the accent, a muted track or lane KEY, LEARN on THEME; empty: nothing on. A name the key can do
+ * nothing for now (a lane its track's steps never strike, TAP on an external clock, no DRUM track) DIM */
+#define GM_Y 84                                         /* the map's top row */
+#define GN_YB 77                                        /* the names' feet */
+#define GN_W 61                                         /* .. and their longest (rows 17 .. 77) */
+static const char GM_0[] = "...........KKKKKKKKK......KKKKKKKKK......KKKKKKKKK.....................KKKKKKKKK......KKKKKKKKK.....................KKKKKKKKK......KKKKKKKKK......KKKKKKKKK.....................KKKKKKKKK......KKKKKKKKK.....................KKKKKKKKK";
+static const char GM_1[] = "...........K.......K......K.......K......K.......K.....................K.......K......K.......K.....................K.......K......K.......K......K.......K.....................K.......K......K.......K.....................K.......K";
+static const char GM_2[] = "";
+static const char GM_3[] = "...KKKKKKKKK......KKKKKKKKK......KKKKKKKKK.....................KKKKKKKKK......KKKKKKKKK.....................KKKKKKKKK......KKKKKKKKK......KKKKKKKKK.....................KKKKKKKKK......KKKKKKKKK......KKKKKKKKK......KKKKKKKKK......KKKKKKKKK";
+static const char GM_4[] = "...K.......K......K.......K......K.......K.....................K.......K......K.......K.....................K.......K......K.......K......K.......K.....................K.......K......K.......K......K.......K......K.......K......K.......K";
+static const char GM_5[] = "...K.............................................K............K................................K............K.............................................K.............K...................................................................K";
+static const char GM_6[] = "...KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK............KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK............KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK.............KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK";
+static const char GM_7[] = "..........................K....................................................K...................................................K......................................................................K";
+static const char GM_8[] = ".........................KK....................................................K...................................................KK.....................................................................KKK";
+static const char GM_9[] = "........................KK....................................................KK....................................................K.......................................................................KKK";
+static const char GM_10[] = ".......................KK.....................................................K.....................................................KK........................................................................KKK";
+static const char GM_11[] = "......................KK......................................................K......................................................KK.........................................................................KKK";
+static const char GM_12[] = ".....................KK.......................................................K.......................................................KK..........................................................................KKK";
+static const char *const GLO_MAP[38] = {
+    GM_0, GM_1, GM_1, GM_1, GM_1, GM_1, GM_1, GM_1, GM_1, GM_1, GM_1, GM_0, GM_2, GM_2, GM_2, GM_3, GM_4, GM_4, GM_4,
+    GM_4, GM_4, GM_4, GM_4, GM_4, GM_4, GM_4, GM_3, GM_2, GM_2, GM_5, GM_5, GM_6, GM_7, GM_8, GM_9, GM_10, GM_11,
+    GM_12};
+static const uint8_t GN_X0[4] = {3, 62, 105, 164};   /* each group's first name column (9 px apart) */
+static const uint8_t GN_X1[4] = {56, 97, 158, 235};  /* .. and its right edge (the title centred between) */
+/* key k's box (9 x 12) on the map: the white keys 15 px apart from x 3, a black key 8 px right of the white below it */
+static int32_t glo_box_x(uint32_t k)
+{
+    static const uint8_t W[12] = {0, 0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6};   /* F .. E: the white key at or left of it */
+    return 3 + 15 * (int32_t)((k / 12u) * 7u + W[k % 12u]) + (key_black(k) ? 8 : 0);
 }
 static void layer_glo(void)
 {
-    static const uint32_t FN_ICON[] = {ICON_MUTE, ICON_MIDI, ICON_STEPS, ICON_TEMPO, ICON_X_STOP};
-    static const char *const FN_NAME[] = {"ALL", "LRN", "FILL", "TAP", "STOP"};
-    static const char *const NUM[] = {"1", "2", "3", "4", "5", "6"};
-    uint32_t e;
-    /* PART: black keys F#3–F#4 (bits 0–5) */
-    cv_text_on(6, 4, &AF_S, "PART", T_MID, T_SURF);
-    draw_key_map(169, 7, 0x3Fu, 0u);
-    for (e = 0; e < NTRK; e++)
-        lcell_num(6 + 39 * (int32_t)e, 20, 36, 18, NUM[e], trk[e].p[P_MUTE] ? LS_MUTE : LS_OFF, 0);
-    /* SOLO: white keys F3–D4 (bits 0–5) */
-    cv_text_on(6, 46, &AF_S, "SOLO", T_MID, T_SURF);
-    draw_key_map(169, 49, 0u, 0x3Fu);
-    for (e = 0; e < NTRK; e++)
-        lcell_num(6 + 39 * (int32_t)e, 62, 36, 18, NUM[e], (perf_solo >> e) & 1u ? LS_HELD : LS_OFF, 1);
-    /* FUNCTION: white keys F4–C5 (bits 7–11) */
-    cv_text_on(6, 88, &AF_S, "FUNCTION", T_MID, T_SURF);
-    draw_key_map(169, 91, 0u, 0xF80u);
-    for (e = 0; e < 5u; e++) {
-        uint32_t st;
-        if (e == 1u) st = ui.ml.on ? LS_SEL : LS_OFF;
-        else if (e == 2u) st = seq_fill ? LS_HELD : LS_OFF;
-        else if (e == 3u) st = song.g[G_CLOCK] ? LS_DIM : LS_OFF;
-        else st = LS_OFF;
-        lcellw(6 + 47 * (int32_t)e, 104, 44, 18, 0, FN_ICON[e], 0, FN_NAME[e], st, e == 2u);
+    static const char *const FN[GF_N] = {"LEARN", "FILL", "TAP", "STOP"};
+    static const char *const LANE[NLANE] = {"KICK", "SNARE", "CLAP", "HATCL", "HATOP", "TOM", "RIM", "BELL"};
+    static const uint8_t G0[4] = {GK_PART, GK_FUNC, GK_SOLO, GK_DRUM}, GN[4] = {NTRK, GF_N, NTRK, NLANE};
+    int32_t d = glo_drum();
+    uint32_t g, i, lanes = d >= 0 ? glo_lanes(&trk[d]) : 0u, held = kb_layer | lys.solo | lys.fill;
+    char nm[16], fit[16];
+    for (g = 0; g < 4u; g++) {
+        const char *title = g == 0u ? "PART" : g == 1u ? "FUNC" : g == 2u ? "SOLO" : "DRUM";
+        if (g == 3u && d >= 0) {
+            str_cpy(nm, "DRUM T", sizeof nm);
+            nm[6] = (char)('1' + d);
+            nm[7] = 0;
+            title = nm;
+        }
+        GFX_HOOK_ALIGN(GN_X0[g], 0, GN_X1[g], 15, AL_H, "glo group title centred");
+        cv_text_in(GN_X0[g], 0, GN_X1[g] - GN_X0[g], &AF_S, title, T_THEME, T_SURF);
+        for (i = 0; i < GN[g]; i++) {
+            uint32_t k = G0[g] + i, dim = 0;
+            uint16_t c = 0;
+            int32_t bx = glo_box_x(k), by = GM_Y + (key_black(k) ? 0 : 15);
+            if (g == 0u || g == 2u) {
+                trk_short_name(i, nm);
+            } else if (g == 1u) {
+                str_cpy(nm, FN[i], sizeof nm);
+                dim = i == GF_TAP && song.g[G_CLOCK];
+            } else {
+                str_cpy(nm, d >= 0 ? drum_lane_name(&trk[d], i) : LANE[i], sizeof nm);
+                dim = !((lanes >> i) & 1u);
+            }
+            text_fit(fit, sizeof fit, nm, &AF_S, GN_W);
+            cv_text_up(GN_X0[g] + 9 * (int32_t)i, GN_YB, fit, dim ? T_DIM : T_TEXT, T_SURF);
+            if (((held >> k) & 1u) || (g == 1u && i == GF_FILL && seq_fill))
+                c = T_ACCENT;
+            else if ((g == 0u && trk[i].p[P_MUTE]) || (g == 3u && d >= 0 && ((drum_mute[d % NPART] >> i) & 1u)))
+                c = T_KEY;
+            else if (g == 1u && i == GF_LEARN && ui.ml.on)
+                c = T_THEME;
+            if (c)
+                cv_rect(bx + 1, by + 1, 7, 10, c);
+        }
     }
+    cv_bmpk(0, GM_Y, GLO_MAP, 38, T_MID);
 }
 static void layer_scl(void)                             /* KNOB 2's scales, 4 x 4, the one now selected */
 {
@@ -1375,6 +1453,15 @@ static void draw_layer(void)
                (uint32_t)(trk[0].p[P_MUTE] | trk[1].p[P_MUTE] << 1 | trk[2].p[P_MUTE] << 2 | trk[3].p[P_MUTE] << 3 |
                           trk[4].p[P_MUTE] << 4 | trk[5].p[P_MUTE] << 5) * 131u + (uint32_t)chain_busy() * 3u +
                song.sel * 977u;
+        {                                               /* (the DRUM keys: the track, its lanes, their mutes; the
+                                                         * keys held; the names) */
+            int32_t d = glo_drum();
+            sig += (uint32_t)(d + 1) * 7001u + kb_layer * 2654435761u + lys.solo * 40503u + lys.fill * 9973u;
+            if (d >= 0)
+                sig += drum_mute[d % NPART] * 65599u + glo_lanes(&trk[d]) * 257u + (uint32_t)trk[d].p[P_E0] * 1031u;
+            for (gk = 0; gk < NTRK; gk++)
+                sig = sig * 33u + trk[gk].eng_req * 131u + trk[gk].preset + (uint32_t)user_of(&trk[gk]) * 7u;
+        }
         for (gk = 0; gk < 4u; gk++) {
             int16_t *vp;
             home_param(gk, &vp);

@@ -518,10 +518,10 @@ static int chk_budget(char *msg, uint32_t n)
                 trk_note_off(&trk[p], k);
     rel_at = fpos;
     finish();
-    snprintf(msg, n, "4 POLY parts, random notes: at most %u voices active (budget %u), VOICE part at most %u (cap 4), "
-             "%u voices taken, %u still fading after their block, all free %.2f s after the note-offs",
-             worst, NVOICE, vworst, voice_kills - kills0, fading, R.free_s);
-    return worst <= NVOICE && vworst <= 4u && !fading && R.free_s >= 0 && voice_kills > kills0;
+    snprintf(msg, n, "POLY parts, random notes: at most %u voices active (%u a part; DP3OYB takes no held voice across "
+             "parts, released ones still), VOICE part at most %u (cap 4), %u voices taken, %u still fading after their "
+             "block, all free %.2f s after the note-offs", worst, NVOICE, vworst, voice_kills - kills0, fading, R.free_s);
+    return worst <= NPART * NVOICE && vworst <= 4u && !fading && R.free_s >= 0 && voice_kills > kills0;
 }
 
 /* MIDI packets in one audio block can reuse a voice before its stolen tail fades. */
@@ -785,6 +785,7 @@ static int chk_steal_fade(char *msg, uint32_t n)
     host_tracks_init();
     for (p = 0; p < NPART; p++)
         xfade_sine(&trk[p]);
+    trk[0].p[P_REL] = 127;                               /* (long tails to take) */
     for (f = 0; f < frames; f += CTL) {
         uint32_t ms = f * 1000u / FS, k0 = voice_kills;
         if (f == 0)
@@ -792,6 +793,9 @@ static int chk_steal_fade(char *msg, uint32_t n)
                 trk_note_on(&trk[0], N1[i], 90);
         if (f == at(0.5))
             trk_note_on(&trk[1], 74, 90);
+        if (f == at(0.9))                                /* (DP3OYB never steals a held voice across parts: */
+            for (i = 0; i < 7u; i++)                     /* part 1's chord let go, its tails ringing, are taken) */
+                trk_note_off(&trk[0], N1[i]);
         if (ms >= 1000u && f % (FS / 2u) < CTL && ms < 3500u)
             trk_note_on(&trk[ms / 500u % 2u ? 1u : 2u], 76u + ms / 250u, 90);
         blk();
@@ -846,9 +850,9 @@ static int chk_keep(char *msg, uint32_t n, uint32_t mode)
             lost += !(v->active && v->gate && v->note == 40u && v->stage != 4u);
         }
     }
-    snprintf(msg, n, "%s part held its note through %u voices taken from the others: lost in %u blocks",
+    snprintf(msg, n, "%s part held its note through the others' flood (%u voices given up): lost in %u blocks",
              MN[mode], voice_kills - kills0, lost);
-    return !lost && voice_kills > kills0;
+    return !lost;                                       /* (DP3OYB never steals a held voice across parts) */
 }
 static int chk_keep_mono(char *m, uint32_t n) { return chk_keep(m, n, V_MONO); }
 static int chk_keep_legato(char *m, uint32_t n) { return chk_keep(m, n, V_LEGATO); }

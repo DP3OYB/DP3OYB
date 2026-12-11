@@ -193,19 +193,16 @@ static int projects(void)
         memcpy(old.raw, &magic, 4); memcpy(old.raw + 4, &size, 4);
         memset(old.raw + PROJ_STORE_V7 - 4u - PROJ_NAME_LEN, 0, PROJ_NAME_LEN);
         sum = proj_hash(old.raw, PROJ_STORE_V7 - 4u); memcpy(old.raw + PROJ_STORE_V7 - 4u, &sum, 4);
-        ok = proj_import(&fun7, &old, PROJ_STORE_V7);
-        for (k = 0; ok && k < NTRK; k++)
-            for (i = 0; i < NSTEP; i++)
-                ok &= step_ratchet(&fun7.t[k].step[i]) == 1u;
-        bad += check("  FUN7 of before: every step x1", ok && fun7.t[0].step[1].flags == SF_ACCENT);
+        (void)k;                                     /* (DP3OYB reads no 4-track FUN7: refused) */
+        bad += check("  a FUN7 image: refused (DP3OYB: 6 tracks)", !proj_import(&fun7, &old, PROJ_STORE_V7));
     }
     {   /* FUN6 (10-byte steps): only accent and slide come over, x1 */
         project_v6_t v6;
         memset(&v6, 0, sizeof v6);
-        v6.magic = PROJ_MAGIC_V6; v6.size = sizeof v6; v6.parts = NPART; v6.phys = PROJ_PHYS;
+        v6.magic = PROJ_MAGIC_V6; v6.size = sizeof v6; v6.parts = 4u; v6.phys = PROJ_PHYS;   /* (FUN6: 4 tracks) */
         memcpy(v6.g, before.g, sizeof v6.g);
         memset(&v6.chain, 0, sizeof v6.chain);
-        for (k = 0; k < NTRK; k++) {
+        for (k = 0; k < 4u; k++) {
             for (i = 0; i < 69u; i++) v6.t[k].p[i] = TP[i < 61u ? i : i - 61u + P_E0].def;
             v6.t[k].step[0] = (step10_t){{60}, 1, ST_NOTE, 0xFBu, 100, 0, 0};   /* (stray high bits) */
         }
@@ -283,7 +280,7 @@ static uint32_t pr_slide_px(uint32_t i, int32_t lo, int32_t hi)
     int32_t x, y, x0 = PR_X0 + (int32_t)i * PR_CW;
     for (y = Y_GRAPH + pr_row_y(hi); y <= Y_GRAPH + pr_row_y(lo) + PR_RH; y++)
         for (x = x0 + 11; x <= x0 + 13; x += 2)          /* (x0 + 12 the step line, x0 + 14 the next bars) */
-            n += swap16(host_screen[y * 240 + x]) == T_TEXT;
+            n += swap16(host_screen[y * 240 + x]) == T_THEME;   /* (DP3OYB: the slide line THEME) */
     return n;
 }
 

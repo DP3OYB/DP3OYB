@@ -49,6 +49,7 @@ static uint32_t ntight;
 static uint32_t npend, nscr, nfind, nfree;
 static uint64_t px_visited, n_text, blit_px;
 static FILE *rep;
+static char rep_dir[512];
 static const char *cur_name = "";
 static char free_seen[64][40];
 static uint32_t nfree_seen;
@@ -419,6 +420,10 @@ static void finding(const char *what, const rbox_t *b, const rbox_t *o)
     static uint32_t nseen;
     char key[64];
     uint32_t i;
+    static FILE *all;                            /* (OUTDIR/lint_all.tsv: every finding, for sorting) */
+    if (!all && rep_dir[0]) { char ap[600]; snprintf(ap, sizeof ap, "%s/lint_all.tsv", rep_dir); all = fopen(ap, "w"); }
+    if (all) fprintf(all, "%s\t%s\t%s\t%d,%d,%d,%d\t%s\t%d,%d,%d,%d\n", cur_name, what, b->s, b->x0, b->y0, b->x1, b->y1,
+                     o ? o->s : "", o ? o->x0 : 0, o ? o->y0 : 0, o ? o->x1 : 0, o ? o->y1 : 0);
     nfind++;
     snprintf(key, sizeof key, "%.20s|%.14s|%.24s", cur_name, what, b->s);
     for (i = 0; i < nseen && strcmp(seen[i], key); i++) ;
@@ -659,6 +664,11 @@ static void mono_check(void)
         if (bw ? ((c >> 11) != (c & 31u) || d < -2 || d > 2) && !grey_ok(c) : !grey_ok(c)) {
             if (!mono_bad) fprintf(rep, "%s %s: pixel %u,%u = %04x off %s\n", bw ? "MONO" : "GREY", cur_name, i % 240u, i / 240u, c,
                                    bw ? "neutral" : "gray");
+            {
+                static FILE *mf;
+                if (!mf && rep_dir[0]) { char ap[600]; snprintf(ap, sizeof ap, "%s/mono_all.tsv", rep_dir); mf = fopen(ap, "w"); }
+                if (mf) fprintf(mf, "%s\t%u\t%u\t%04x\n", cur_name, i % 240u, i / 240u, c);
+            }
             mono_bad++;
         }
     }
@@ -692,6 +702,11 @@ static void state(void)                          /* a playing song with steps on
 {
     uint32_t i;
     ui_power_on();
+    memset(drum_pt, 0, sizeof drum_pt);          /* (1.2.0: PARTS' scenes set them) */
+    parts_sel = 0;
+    for (i = 0; i < NTRK; i++)
+        for (uint32_t l = 0; l < NLANE; l++)
+            trk[i].p[P_LN0 + l] = 127;
     seq_fill = 0;                                /* (1.5.5: GLO's FILL, held in layer_glo_fill only; */
     eu.on = 0;                                   /* SEQ TOOLS' EUCLID, open in layer_seq_euclid*) */
     if (large_on) ui_prefs |= PREF_LARGE;
@@ -784,7 +799,7 @@ enum { S_HOME, S_HOME_IDLE, S_MESSAGE, S_MESSAGE_KEY, S_MESSAGE_NOFILE, S_PRESET
        S_BATT0, S_BATT1, S_BATT2, S_BATT3, S_BATT_USB, S_MOTION_REC, S_MOTION_OFF, S_MOTION_CARD, S_SONG_HOME,
        S_FX_PEEK, S_FX_HELD, S_FX_WAIT, S_FX_HARM, S_FX_MOD, S_FX_ASSIGN, S_MENU_HOLD, S_MENU_LEDS, S_MENU_END, S_MENU_SYSTEM, S_MENU_SLIDE, S_REVERB,
        S_GLO_PEEK, S_GLO_ACTIVE, S_GLO_EXT, S_SCL_PEEK, S_SCL_ACTIVE, S_EDIT_PEEK, S_EDIT_ACTIVE, S_EDIT_USER, S_LAYER_HINT, S_LAYER_LOCK, S_LAYER_LOCK_FX,
-       S_SEQ_TOOLS, S_SEQ_TOOLS_DRUM, S_SEQ_TOOLS_SONG, S_EDIT_DRUM, S_EDIT_DRUM_KIT, S_DRUM_MUTED,
+       S_SEQ_TOOLS, S_SEQ_TOOLS_DRUM, S_SEQ_TOOLS_SONG, S_GLO_DRUM, S_GLO_DRUM_KIT, S_DRUM_MUTED,
        S_NAME_USER, S_NAME_TYPING, S_NAME_123, S_NAME_EMPTY, S_NAME_FULL, S_NAME_PLAYING, S_PROJECT_NAMED, S_SONG_NAMED,
        S_PRESETS_CAT, S_PRESETS_CAT_EMPTY, S_NAME_CAT, S_NAME_RANDOM, S_MENU_ANIM_IDLE, S_MOMENTARY, S_MOMENTARY_EDIT,
        S_SONG_LONG, S_SONG_PLAYING, S_SONG_LONG_PLAYING, S_SONG_UNSAVED, S_SONG_ADD,
@@ -803,7 +818,7 @@ enum { S_HOME, S_HOME_IDLE, S_MESSAGE, S_MESSAGE_KEY, S_MESSAGE_NOFILE, S_PRESET
        S_DETAIL, S_DETAIL_PLAYING, S_DETAIL_REST, S_DETAIL_DRUM, S_ROLL_MARKS, S_DRUM_MARKS, S_HELP_DETAIL,
        S_DETAIL_COND, S_DETAIL_FILL, S_AUTO_COND, S_GLO_FILL, S_SEQ_EUCLID, S_SEQ_EUCLID_DRUM, S_SEQ_EUCLID_64,
        S_MENU_SELECT, S_PROJECT_ERASE, S_CONFIRM_ERASE_PROJ, S_TOOLS_CLEAN, S_CONFIRM_CLEAN,
-       S_MENU_MIDI_TRACK, S_MENU_MIDI_TCH_UNUSED, S_MENU_MIDI_AUTO, S_HOME_TRACKS_MIDI, S_MIXER_MIDI, S_EDIT_PHASE_FOLD, S_COUNT };
+       S_MENU_MIDI_TRACK, S_MENU_MIDI_TCH_UNUSED, S_MENU_MIDI_AUTO, S_HOME_TRACKS_MIDI, S_MIXER_MIDI, S_EDIT_PHASE_FOLD, S_HOME_PARTS, S_PARTS, S_PARTS_KIT, S_COUNT };   /* (a HOME scene last leaves the LARGE sweep a stale layout) */
 static const char *const S_NAME[S_COUNT] = {"home", "home_idle", "message", "message_key", "message_nofile", "presets", "presets_nofav", "user",
     "phrases", "project", "tools", "song_empty", "song", "step", "auto_steps", "auto_add_chance", "automation", "drum",
     "drum_hand", "drum_cym", "mixer", "mixer_from_home", "mixer_pan", "env", "env_dest", "lfo", "mod", "fx", "slicer", "dly", "scl", "chord", "chord_wide", "chord_off", "chord_kit", "arp",
@@ -814,7 +829,7 @@ static const char *const S_NAME[S_COUNT] = {"home", "home_idle", "message", "mes
     "perform_peek", "perform_held", "perform_wait", "perform_harm", "perform_mod", "perform_assign", "menu_hold", "menu_leds", "menu_end", "menu_system", "menu_slide", "reverb_spring",
     "layer_glo_peek", "layer_glo_active", "layer_glo_ext", "layer_scl_peek", "layer_scl_active", "layer_edit_peek",
     "layer_edit_active", "layer_edit_user", "layer_hint", "layer_lock", "layer_lock_fx",
-    "layer_seq_tools", "layer_seq_tools_drum", "layer_seq_tools_song", "layer_edit_drum", "layer_edit_drum_kit", "drum_muted",
+    "layer_seq_tools", "layer_seq_tools_drum", "layer_seq_tools_song", "layer_glo_drum", "layer_glo_drum_kit", "drum_muted",
     "name_user", "name_typing", "name_123", "name_empty", "name_full", "name_playing", "project_named", "song_named",
     "presets_bass", "presets_other_empty", "name_category", "name_random", "menu_anim_idle", "momentary", "momentary_edit",
     "song_long", "song_playing", "song_long_playing", "song_unsaved", "song_add",
@@ -834,7 +849,7 @@ static const char *const S_NAME[S_COUNT] = {"home", "home_idle", "message", "mes
     "detail_cond", "detail_fill", "auto_cond", "layer_glo_fill", "layer_seq_euclid", "layer_seq_euclid_drum",
     "layer_seq_euclid_64",
     "menu_select", "project_erase", "confirm_erase_project", "tools_clean", "confirm_clean",
-    "menu_midi_track", "menu_midi_channels_unused", "menu_midi_auto_select", "home_tracks_midi", "mixer_midi", "edit_phase_fold"};
+    "menu_midi_track", "menu_midi_channels_unused", "menu_midi_auto_select", "home_tracks_midi", "mixer_midi", "edit_phase_fold", "home_parts", "parts", "parts_kit"};
 
 /* the STEP page's piano roll (ui_graph.c graph_roll) on track 1, stopped unless said: an empty pattern; ACID in
  * A minor; POLY chords (Am7 F C G, tied); a line with ties, slides and accents in C major; LEN 32 on its second
@@ -1078,7 +1093,7 @@ static void setup(int s)
         song.playing = 0;
         song_src(0, 16, 2, "VERSE"); song_src(1, 32, 2, "CHORUS"); song_src(2, 16, 2, "DRUMS"); song_src(3, 8, 2, "FILL");
         chain_config.count = 5;
-        for (k = 0; k < 5u; k++) chain_config.row[k] = (chain_row_t){{R[k][0], R[k][1], R[k][2], R[k][3]}, R[k][4]};
+        for (k = 0; k < 5u; k++) chain_config.row[k] = (chain_row_t){{R[k][0], R[k][1], R[k][2], R[k][3], CHAIN_SILENT, CHAIN_SILENT}, R[k][4]};
         ui.song_row = s == S_SONG_LANES_SILENT ? 1 : 2; ui.song_trk = s == S_SONG_LANES_SILENT ? 0 : 1;
         go_page(GR_SONG); ui.msg_t = 0; sg_fresh();
         if (s == S_SONG_LANES_PLAYING) {
@@ -1101,7 +1116,7 @@ static void setup(int s)
         for (k = 32; k < 64u; k += 2u) trk[0].step[k].time = ST_REST;   /* (thinner in its second half) */
         project_save_as(1, "CHORUS");
         chain_config.count = 4;
-        for (k = 0; k < 4u; k++) chain_config.row[k] = (chain_row_t){{R[k][0], R[k][1], R[k][2], R[k][3]}, R[k][4]};
+        for (k = 0; k < 4u; k++) chain_config.row[k] = (chain_row_t){{R[k][0], R[k][1], R[k][2], R[k][3], CHAIN_SILENT, CHAIN_SILENT}, R[k][4]};
         ui.song_row = 1; ui.song_trk = 3;
         go_page(GR_SONG); ui.msg_t = 0; sg_fresh();
         break;
@@ -1115,7 +1130,7 @@ static void setup(int s)
         song.rec = 1u << song.sel; go_home(); ui.msg_t = 0; break;
     case S_HEAD_SLOT_SONG:
         song.playing = 0; project_save(0);
-        chain_config.count = 1; chain_config.row[0] = (chain_row_t){{0, CHAIN_SILENT, 0, 0}, 4};
+        chain_config.count = 1; chain_config.row[0] = (chain_row_t){{0, CHAIN_SILENT, 0, 0, CHAIN_SILENT, CHAIN_SILENT}, 4};
         chain_prepare(); events_block(32); song.sel = 1; go_home(); ui.msg_t = 0; break;
     case S_DRUM: drum(0); go_page(GR_ROLL); ui.cursor = 4; ui.lane = 1; trk[3].seq_idx = 9; break;
     case S_DRUM_HAND: drum(1); go_page(GR_ROLL); ui.lane = 5; ui.cursor = 7; break;
@@ -1141,9 +1156,10 @@ static void setup(int s)
         go_title("ENV"); ui.hot_col = 0; ui.hot_t = 30; break;
     case S_ENV_DEST_SYNC: TSEL->p[P_ESYNC] = 1; go_title("ENV DEST"); break;
     case S_FILTER: TSEL->p[P_FTYPE] = 1; go_title("FILTER"); break;   /* 1.5: ANALOG's TYPE CUT RES KTR */
-    case S_LFO: go_title("LFO"); break;
-    case S_MOD: TSEL->p[P_M1SRC] = 1; TSEL->p[P_M1DST] = 2; TSEL->p[P_M1AMT] = 40; TSEL->p[P_M2SRC] = 6;
-        TSEL->p[P_M2DST] = 14; TSEL->p[P_M2AMT] = -64; mod_ui_slot = 1; go_title("MOD"); break;
+    case S_LFO: go_title("1LFO"); break;
+    case S_MOD: TSEL->p[P_M1SRC] = 1; TSEL->p[P_M1DST] = 2; TSEL->p[P_M1AMT] = 40; TSEL->p[P_M2SRC] = 11;   /* (1.2.0: */
+        TSEL->p[P_M2DST] = 27; TSEL->p[P_M2AMT] = 48; TSEL->p[P_M3SRC] = 6; TSEL->p[P_M3DST] = 29;   /* 2LFO -> 2RATE, */
+        TSEL->p[P_M3AMT] = -64; mod_ui_slot = 2; go_title("MOD"); break;                             /* MODW -> MOD1) */
     case S_FX: go_title("FX"); break;
     case S_SLICER: TSEL->p[P_SLCR] = 1; go_title("SLICER"); break;
     case S_DLY: go_title("DLY"); break;
@@ -1255,6 +1271,13 @@ static void setup(int s)
     }
     case S_EDIT_GRAIN: eng(8); go_title("EDIT 2"); break;
     case S_EDIT_PHYS: eng(9); go_title("EDIT 1"); break;
+    case S_PARTS: case S_PARTS_KIT:                  /* 1.2.0: EDIT > PARTS, SD picked, its DECAY just turned */
+        drum(s == S_PARTS ? 0 : 6);
+        drum_pt[3][0][1] = 85; drum_pt[3][1][1] = 40; drum_pt[3][0][3] = 1; drum_pt[3][1][5] = 100;
+        trk[3].p[P_LN0 + 4] = 64; trk[3].p[P_LN0 + 7] = 0;
+        parts_sel = 1; go_title("PARTS"); ui.hot_col = 1; ui.hot_t = 30;
+        break;
+    case S_HOME_PARTS: drum(0); parts_sel = 5; drum_pt[3][1][5] = 70; go_home(); ui.hot_col = 2; ui.hot_t = 30; break;
     case S_EDIT_PHASE_FOLD: eng(2); TSEL->p[P_E7] = 80; go_title("EDIT 2"); ui.hot_col = 3; ui.hot_t = 30; break;   /* 1.5.5 FOLD (#104) */
     case S_ALG1: case S_ALG2: case S_ALG3: case S_ALG4: case S_ALG5: case S_ALG6: case S_ALG7: case S_ALG8:
         eng(1); TSEL->p[P_E0] = (int16_t)(s - S_ALG1);      /* the 8 DIGITAL charts; FB on the odd ones, IDX high .. 0 */
@@ -1408,8 +1431,8 @@ static void setup(int s)
     case S_SEQ_TOOLS_SONG: drum(1); go_page(GR_ROLL); ui.lane = 5; chain.running = 1; ui.layer = LAYER_SEQ; break;
     /* 1.4.1 ENGINE QUICK ACTIONS: the EDIT layer on a DRUM track, KICK and HATOP muted (the black keys' row); on KIT 77
      * (CL CY), CL muted; the grid with SD (the lane selected) and OH muted. A non-DRUM track's map: layer_edit_active */
-    case S_EDIT_DRUM: drum(0); go_home(); ui.layer = LAYER_EDIT; drum_mute[3] = 1u | 16u; break;
-    case S_EDIT_DRUM_KIT: drum(8); go_home(); ui.layer = LAYER_EDIT; drum_mute[3] = 64u; break;
+    case S_GLO_DRUM: drum(0); go_home(); ui.layer = LAYER_GLO; drum_mute[3] = 1u | 16u; break;   /* (1.2.0: the lane mutes GLO's) */
+    case S_GLO_DRUM_KIT: drum(8); song.sel = 0; go_home(); ui.layer = LAYER_GLO; drum_mute[3] = 64u; break;   /* (T1 selected) */
     case S_DRUM_MUTED: drum(0); go_page(GR_ROLL); ui.cursor = 4; ui.lane = 1; trk[3].seq_idx = 9; drum_mute[3] = 2u | 16u; break;
     /* NAME (ui_name.c): USER SAVE prefilled; a letter cycling (RS: S, R next); 123 on a project; an empty project name
      * (the placeholder); 12 of the widest letters, the cursor past them; playing (OCT+ dim) */
@@ -1643,7 +1666,7 @@ static void setup(int s)
         break;
     }
     case S_AUTO_ADD_VEL: go_auto_add(EV_VEL, 3); break;
-    case S_LFO2: TSEL->p[P_LSYNC] = 6; TSEL->p[P_LTRIG] = 1; TSEL->p[P_LPOL] = 1; go_title("LFO 2"); break;
+    case S_LFO2: TSEL->p[P_LSYNC] = 6; TSEL->p[P_LTRIG] = 1; TSEL->p[P_LPOL] = 1; go_title("2LFO"); break;
     case S_USER_FOOT: song.playing = 0; up_store(3, "MY BASS"); ui.uslot = 3; go_page(GR_USER); break;   /* EDIT NAME lit */
 #if FELUCCA_SLICE
     /* EDIT > SLICES: BREAK's 16 slices (slice 6 selected); a user sample's slices set by hand: DIV 8 taken as MAN,
@@ -1673,33 +1696,26 @@ static void draw(int s)
     }
     if (s == S_SPLASH) {                          /* the power-on splash (main.c, before the UI): its lines, the version
                                                    * shown FELUCCA_VERSION (run_tests.sh: src/felucca.c's) */
-        static const char WANT[] = "Felucca|" FELUCCA_VERSION "|H\xFCgelton Instruments|with community";
+        const char *WANT = FELUCCA_VERSION[0] == 'v' ? FELUCCA_VERSION + 1 : FELUCCA_VERSION;   /* (DP3OYB: the logo
+                                                   * and the tag are bitmaps; the version text without its "v") */
         splash_seen[0] = 0;
         in_splash = 1;
         draw_splash();
         in_splash = 0;
-        {   /* the square whole on the screen (176 x 176 at 32,32, more than the canvas): its edges and square corners
-             * RAISE, BG just outside; its text's ink 16 px in from the left and the top (the bottom: AL_B, the hook) */
-            const int32_t q0 = 32, q1 = 32 + 176 - 1;
-            uint16_t bg = host_screen[0], ra = host_screen[(uint32_t)(q0 + 1) * 240u + (uint32_t)q0 + 1];
-            int32_t i, x, y, ix = 999, iy = 999, bad = ra == bg;
-            for (i = q0 - 1; i <= q1 + 1; i++) {
-                int32_t in = i >= q0 && i <= q1;
-                bad |= host_screen[(uint32_t)(q0 - 1) * 240u + (uint32_t)i] != bg || host_screen[(uint32_t)(q1 + 1) * 240u + (uint32_t)i] != bg
-                    || host_screen[(uint32_t)i * 240u + (uint32_t)(q0 - 1)] != bg || host_screen[(uint32_t)i * 240u + (uint32_t)(q1 + 1)] != bg;
-                if (in)
-                    bad |= host_screen[(uint32_t)q0 * 240u + (uint32_t)i] != ra || host_screen[(uint32_t)q1 * 240u + (uint32_t)i] != ra
-                        || host_screen[(uint32_t)i * 240u + (uint32_t)q0] != ra || host_screen[(uint32_t)i * 240u + (uint32_t)q1] != ra;
-            }
-            for (y = q0; y <= q1; y++)
-                for (x = q0; x <= q1; x++)
-                    if (host_screen[(uint32_t)y * 240u + (uint32_t)x] != ra) {
-                        if (x - q0 < ix) ix = x - q0;
-                        if (y - q0 < iy) iy = y - q0;
+        {   /* the ink (the logo, the version, the tag) centred across within 1 px, 8 px clear of every edge */
+            uint16_t bg = host_screen[0];
+            int32_t x, y, x0 = 999, x1 = -1, y0 = 999, y1 = -1;
+            for (y = 0; y < 240; y++)
+                for (x = 0; x < 240; x++)
+                    if (host_screen[(uint32_t)y * 240u + (uint32_t)x] != bg) {
+                        if (x < x0) x0 = x;
+                        if (x > x1) x1 = x;
+                        if (y < y0) y0 = y;
+                        if (y > y1) y1 = y;
                     }
-            if (bad || ix != 16 || iy != 16) {
-                if (rep) fprintf(rep, "FIND %-26s the splash square not whole (edges %s) or its text not 16 px in (left %d, top %d)\n",
-                                 cur_name, bad ? "off" : "ok", (int)ix, (int)iy);
+            if (x1 < 0 || x0 < 8 || y0 < 8 || x1 > 231 || y1 > 231 || x0 + x1 < 238 || x0 + x1 > 240) {
+                if (rep) fprintf(rep, "FIND %-26s the splash's ink (%d,%d)-(%d,%d) not centred across or not 8 px clear\n",
+                                 cur_name, (int)x0, (int)y0, (int)x1, (int)y1);
                 nfind++;
             }
         }
@@ -1708,7 +1724,7 @@ static void draw(int s)
             nfind++;
         } else {
             static uint8_t said;
-            if (!said++) printf("ui_render: the splash shows the version " FELUCCA_VERSION " (FELUCCA_VERSION) and its lines\n");
+            if (!said++) printf("ui_render: the splash shows the version " FELUCCA_VERSION " (FELUCCA_VERSION)\n");
         }
         return;
     }
@@ -2261,7 +2277,8 @@ int main(int argc, char **argv)
     const char *out = argc > 1 ? argv[1] : "build/ui_new";
     char path[600];
     uint32_t p, s;
-    static const char *const SHOW[] = {"GREY", "MONO", "GREEN", "PAPER", "NIGHT"};   /* (NIGHT: #50, to review) */
+    static const char *const SHOW[] = {"UNO", "GREY", "MONO", "GREEN", "PAPER", "NIGHT"};   /* (NIGHT: #50, to review) */
+    snprintf(rep_dir, sizeof rep_dir, "%s", out);
     snprintf(path, sizeof path, "%s/report.txt", out);
     rep = fopen(path, "w");
     if (!rep) { fprintf(stderr, "cannot write %s\n", path); return 1; }
@@ -2333,7 +2350,7 @@ int main(int argc, char **argv)
             draw((int)s);
             lint();
             if (p == UI_GREY_INDEX) { audit_scene(S_NAME[s]); font_scene("FLAT", S_NAME[s]); aud = 0; }
-            mono_check();
+            if (s != S_SPLASH) mono_check();        /* (DP3OYB's splash: its logo artwork's colours on black) */
             for (k = 0; k < sizeof SHOW / sizeof SHOW[0]; k++)
                 if (!strcmp(UI_PALETTES[p].name, SHOW[k])) write_ppm(out, SHOW[k], S_NAME[s]);
         }
@@ -2358,7 +2375,7 @@ int main(int argc, char **argv)
                     if (ux.style != st) { fprintf(stderr, "ui_render: %s drawn in style %u\n", name, ux.style); return 1; }
                     nruled += nrules != 0u;
                     lint();
-                    mono_check();
+                    if (s != S_SPLASH) mono_check();
                     if (k < sizeof ST_PAL / sizeof ST_PAL[0]) write_ppm(out, tag, S_NAME[s]);
                 }
             }
@@ -2389,7 +2406,7 @@ int main(int argc, char **argv)
                     ntall += !ui.menu && !ui.confirm && !name_on() && large_kind() == LK_TALL;
                     lint();
                     if (!st && p == UI_GREY_INDEX) font_scene("LARGE", S_NAME[s]);
-                    mono_check();
+                    if (s != S_SPLASH) mono_check();
                     if ((p == UI_GREY_INDEX || (!st && p == UI_BW_INDEX)))
                         write_ppm(out, tag, S_NAME[s]);
                 }

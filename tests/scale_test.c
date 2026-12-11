@@ -6,6 +6,7 @@
 #include "hostsim.c"
 #undef main
 
+static void set_octave(int o) { uint32_t k; for (k = 0; k < NTRK; k++) song.octave[k] = (int8_t)o; }   /* (per track since DP3OYB) */
 static const uint8_t WHITE_KEYS[] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 static const struct { uint8_t count, notes[12]; } EXPECTED[] = {
     {12, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}},
@@ -37,7 +38,7 @@ static void mapping_test(void)
             for (oct = -3; oct <= 3; oct++)
                 for (trans = -24; trans <= 24; trans++) {
                     t->p[P_ROOT] = (int16_t)root;
-                    song.octave = (int8_t)oct;
+                    set_octave((int8_t)oct);
                     t->p[P_TRANS] = (int16_t)trans;
                     for (k = w = 0; k < 27u; k++) {
                         uint32_t actual = kb_map(t, k);
@@ -56,21 +57,25 @@ static void mapping_test(void)
                 }
     }
     t->p[P_QUANT] = 0;
-    song.octave = 0;
+    set_octave(0);
     t->p[P_TRANS] = -5;
     for (k = 0; k < 27u; k++)
         assert(kb_map(t, k) == 48u + k);
     t->p[P_QUANT] = 2;
-    host_preset(t, ENGI_DRUM, 0);              /* DRUM (the GM map, any part; SAMPLE PERC until 1.0.2): the first */
-    t->engine = t->eng_req = ENGI_DRUM;        /* C is the kick */
+    host_preset(t, ENGI_DRUM, 0);              /* DRUM (any part; SAMPLE PERC until 1.0.2): its own map, never the */
+    t->engine = t->eng_req = ENGI_DRUM;        /* scale (1.2.0: OCT centre the sounds on the black keys, eng_drum.c) */
     for (k = 0; k < 27u; k++)
-        assert(kb_map(t, k) == 29u + k);
+        assert(kb_map(t, k) == (uint32_t)DRUM_KEYS0[k]);
+    set_octave(1);                             /* OCT -/+: the GM map in order, the first C the kick an octave up */
+    for (k = 0; k < 27u; k++)
+        assert(kb_map(t, k) == 41u + k);
+    set_octave(0);
     t->engine = t->eng_req = 0;                /* SNAP (QNT 1, the old ON): every key, rounded down */
     t->p[P_QUANT] = 1;
     t->p[P_SCALE] = 2;                         /* C minor */
     t->p[P_ROOT] = 0;
     t->p[P_TRANS] = 0;
-    song.octave = 0;
+    set_octave(0);
     assert(kb_map(t, 11) == 63u && kb_map(t, 10) == 63u && kb_map(t, 7) == 60u && kb_map(t, 8) == 60u);
     puts("scales: all 16 scales, 12 roots, octave/transpose ranges, bypass, drums and SNAP ok");
 }
@@ -107,7 +112,7 @@ static void key_events_test(void)
     t->p[P_SCALE] = 9;
     t->p[P_ROOT] = 6;
     t->p[P_TRANS] = 12;
-    song.octave = 1;
+    set_octave(1);
     song.sel = 1;                          /* key-up follows the original note/part */
     fm1_in.notes = 0;
     keyboard_block();
@@ -322,9 +327,9 @@ static void arp_follow_test(void)
     t->p[P_ROOT] = 0;
     t->p[P_SCALE] = 2;                             /* back as it was: exactly the notes latched */
     assert(arp_is(t, 60, 63));
-    song.octave = 1;                               /* the octave buttons: the next keys, not the latched ones */
+    set_octave(1);                               /* the octave buttons: the next keys, not the latched ones */
     assert(arp_is(t, 60, 63));
-    song.octave = 0;
+    set_octave(0);
     assert(t->nheld == 2 && t->held[0] == 60 && t->held[1] == 63);   /* (what the keys started: their releases) */
     t->p[P_AHOLD] = 0;                             /* HOLD off: the latched chord goes, nothing left sounding */
     events_block(CTL);

@@ -274,5 +274,5 @@ static const struct {
 
 /* the parts at power-on (engine, preset, PATTERNS[n - 1] in the sequencer, 0 = empty: all are): bass, pad, lead, drums, + 2 */
 static const uint8_t TRK_DEF[NPART][3] = {{0, 12, 0}, {0, 8, 0}, {ENGI_FM6, 2, 0}, {ENGI_DRUM, 0, 0}, {5, 1, 0}, {8, 0, 0}}; /* ANALOG SYNC LEAD,
-                                                                       * ANALOG PLUCK, FM6 FM BASS, DRUM KIT, VOICE VOX LEAD, GRAIN CLOUD PAD */
+                                                                       * ANALOG PLUCK, FM6 BELL BASS, DRUM KIT, VOICE VOX LEAD, GRAIN CLOUD PAD */
 static uint32_t trk_def_engine(uint32_t i) { return TRK_DEF[i % NPART][0]; }

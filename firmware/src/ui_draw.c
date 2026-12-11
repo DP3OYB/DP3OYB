@@ -147,17 +147,15 @@ static int32_t roll_text(uint32_t k, int32_t x, int32_t y, const char *s, uint16
     return x + text_w(f, s);
 }
 
-/* the header (y 0..24), three calm slots (1.2):
+/* the header (y 0..24), three slots (DP3OYB):
  *   left    the selected track's cushion (ink 4..20), the PROJECT slot letter of its pattern ("1 A", head_slot), the REC
- *           mark attached (filled: it is armed; outlined: another). A message centred hides the letter (its room)
- *   centre  the play state (stop, play, the song's disc), the metronome and the BPM (BPM LOCK ON: a lock right of
- *           it), the group's ink centred on x 120 (head_geo). The metronome swings on the click's beats (seq.c click_beat_now): mirrored
- *           on the bar's 2nd and 4th, the accent's on its 1st; stopped, still and MID
- *   right   the octave, or the song row while a song plays (ending at 208), and the battery (ink 216..236; its bolt
- *           says USB power: no separate USB icon)
- * A message or a layer's label replaces the centre and the octave, centred on x 120, up to
- * 166 px; while the BPM is being changed (a SELECT turn: bpm_t) or in the GLO layer the centre stays and the message
- * goes right of the BPM (over the right slot). Every element's ink centred on row 12 (H_HEAD / 2; ui_test.c
+ *           mark attached (filled: it is armed; outlined: another; STEP RECORD: outlined with the steps left)
+ *   centre  the BPM (BPM LOCK ON: a lock right of it), its ink centred on x 90 (head_geo; no play state, no metronome)
+ *   right   the page family's label (PAGE_LABEL_BM, right-aligned), or the song row while a song plays (ending at 208).
+ *           No octave, no battery
+ * A message replaces the whole header, centred on x 120 (up to 220 px); a layer's label replaces the centre and the
+ * right slot, centred on x 120, up to 166 px; while the BPM is being changed (a SELECT turn: bpm_t) or in the GLO
+ * layer the BPM stays and the label goes right of it. Every element's ink centred on row 12 (H_HEAD / 2; ui_test.c
  * test_head_centres): icons by cv_icon_mid, text by its capitals' band (CAP_IN; the odd row left over above it, as
  * everywhere): M (BPM, the song row, the octave, a message: capitals rows 6..16) from y 2, S (OCT, a key hint: rows 7..15)
  * from y 4 */
@@ -726,8 +724,9 @@ static void draw_head(void)
     }
     if (!msg && chain.running)
         head_group();
-    {   /* page label bitmap: not during long-press layers */
-        uint32_t fam = !ui.layer ? (ui.home ? (uint32_t)FAM_TRK : cur_page()->fam) : FAM_COUNT;
+    {   /* page label bitmap: not during long-press layers, nor while a song plays (its row has the right slot: the
+         * label's ink reaches x 106, over it) */
+        uint32_t fam = !ui.layer && !chain.running ? (ui.home ? (uint32_t)FAM_TRK : cur_page()->fam) : FAM_COUNT;
         if (fam < FAM_COUNT) {
             const uint8_t *bm = PAGE_LABEL_BM[fam];
             uint32_t row, col;
@@ -1088,7 +1087,7 @@ static void draw_column(uint32_t c, const char *label, const char *val, const ch
         } else
             x = cv_text_fit(5, 20, vf, val, vc, T_SURF, room - uw);
         if (unit[0]) {
-            GFX_HOOK_ALIGN(0, 0, 0, vf == &AF_M ? 17 + AF_M.asc : 20 + AF_S.asc, AL_B, "card unit on its value's baseline");
+            GFX_HOOK_ALIGN(0, 0, 0, vf == &AF_M ? 17 + CAP_B(M) : 20 + CAP_B(S), AL_B, "card unit on its value's baseline");
             cv_text_on(x + 3, 20, &AF_S, unit, T_MID, T_SURF);     /* on the value's baseline (S) */
         }
         if (!strip && ratio >= 0) {
@@ -1445,6 +1444,19 @@ static void draw_columns(void)
     char val[12];
     const char *unit;
     (void)motion_mask(song.sel, card_mot_mask);       /* (PLAY OFF: no scan) */
+    if (parts_home() || (!ui.home && cur_page()->graph == GR_PARTS && drum_track(TSEL))) {   /* PARTS (1.2.0), and
+                                                         * HOME's knobs on a DRUM track: PART DECAY TUNE LEVEL */
+        for (c = 0; c < 4u; c++) {
+            const char *lb, *u;
+            int32_t r;
+            uint32_t ic;
+            parts_card(c, &lb, val, &u, &r, &ic);
+            if (c == 3u)
+                card_mot_of(&TSEL->p[P_LN0 + (parts_sel & 7u)]);
+            draw_column(c, lb, val, u, VAL(c), r, ic);
+        }
+        return;
+    }
     if (ui.home) {
         for (c = 0; c < 4u; c++) {
             int16_t *vp;
@@ -2037,7 +2049,8 @@ static void draw_splash_frame(uint32_t ms)
     draw_fm1_logo(center_y);
     {
         int32_t vy = center_y + FM1_LOGO_H + 8;
-        draw_text_box(0, (uint32_t)vy, 240, &AF_S, FM1_BUILD_VERSION, T_MID, 1);
+        draw_text_line(0, (uint32_t)vy, 240, &AF_S, FM1_BUILD_VERSION, T_MID, 0x0000u, 1);   /* (on the splash's black:
+                                                         * T_BG drew a band of the palette's ground across it) */
         draw_fm1_tag(vy + (int32_t)AF_S.h + 6);
     }
     lcd_sync();

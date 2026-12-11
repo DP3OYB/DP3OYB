@@ -243,39 +243,39 @@ static int route_test(void)
 {
     int bad = 0; uint32_t ch, src, owned = 0;
     midi_test_reset(); song.sel = 2;
-    bad += check("ROUT defaults to CH1-4", song.g[G_ROUTE] == 0);
+    bad += check("ROUT defaults to CH1-6", song.g[G_ROUTE] == 0);
     for (src = 1; src <= 2u; src++)
-        for (ch = 4; ch < 16u; ch++) queued(0x90 | ch, 60 + ch, 100, src);
-    for (ch = 4; ch < 16u; ch++) owned |= midi_notes[ch][60 + ch];
-    bad += check("CH1-4: note-ons on channels 5..16 (USB and TRS) play nothing", !any_gate() && !owned && !midi_owners[2] && !midi_hint);
+        for (ch = 6; ch < 16u; ch++) queued(0x90 | ch, 60 + ch, 100, src);   /* (DP3OYB: CH1-6) */
+    for (ch = 6; ch < 16u; ch++) owned |= midi_notes[ch][60 + ch];
+    bad += check("CH1-6: note-ons on channels 7..16 (USB and TRS) play nothing", !any_gate() && !owned && !midi_owners[2] && !midi_hint);
     queued(0x91, 62, 100, 1); queued(0x93, 40, 100, 2);
-    bad += check("CH1-4: channels 2 and 4 still play parts 2 and 4", gate_note(&trk[1], 62) && midi_notes[1][62] == 2u && midi_notes[3][40] == 4u);
-    queued(0xE4, 127, 127, 1); queued(0xEF, 0, 0, 2); queued(0xE9, 127, 127, 1);
-    bad += check("CH1-4: pitch bend on channels 5, 10, 16 bends no part", !midi_bend_target[0] && !midi_bend_target[1] && !midi_bend_target[2] && !midi_ch[4].bend && !midi_ch[15].bend);
-    queued(0xB4, 1, 99, 1); queued(0xB9, 11, 10, 2); queued(0xDF, 77, 0, 1);
-    bad += check("CH1-4: CC1 / CC11 and aftertouch on channels 5..16 reach no MOD source", !trk[2].mw && !trk[2].ex_off && !trk[2].at && !trk[0].mw && !trk[0].at);
-    queued(0xB4, 101, 0, 1); queued(0xB4, 100, 0, 1); queued(0xB4, 6, 24, 1);
-    bad += check("CH1-4: RPN on channel 5 changes nothing", midi_ch[4].semis != 24u);
-    queued(0xB4, 64, 127, 1); queued(0x81, 62, 0, 1);
-    bad += check("CH1-4: a channel 5 sustain pedal does not hold channel 2's note", !gate_note(&trk[1], 62) && !midi_notes[1][62]);
+    bad += check("CH1-6: channels 2 and 4 still play parts 2 and 4", gate_note(&trk[1], 62) && midi_notes[1][62] == 2u && midi_notes[3][40] == 4u);
+    queued(0xE6, 127, 127, 1); queued(0xEF, 0, 0, 2); queued(0xE9, 127, 127, 1);
+    bad += check("CH1-6: pitch bend on channels 7, 10, 16 bends no part", !midi_bend_target[0] && !midi_bend_target[1] && !midi_bend_target[2] && !midi_ch[6].bend && !midi_ch[15].bend);
+    queued(0xB6, 1, 99, 1); queued(0xB9, 11, 10, 2); queued(0xDF, 77, 0, 1);
+    bad += check("CH1-6: CC1 / CC11 and aftertouch on channels 7..16 reach no MOD source", !trk[2].mw && !trk[2].ex_off && !trk[2].at && !trk[0].mw && !trk[0].at);
+    queued(0xB6, 101, 0, 1); queued(0xB6, 100, 0, 1); queued(0xB6, 6, 24, 1);
+    bad += check("CH1-6: RPN on channel 7 changes nothing", midi_ch[6].semis != 24u);
+    queued(0xB6, 64, 127, 1); queued(0x81, 62, 0, 1);
+    bad += check("CH1-6: a channel 7 sustain pedal does not hold channel 2's note", !gate_note(&trk[1], 62) && !midi_notes[1][62]);
     queued(0x91, 62, 100, 1); queued(0xB1, 1, 50, 1);
-    queued(0xB4, 120, 0, 1); queued(0xB9, 123, 0, 2); queued(0xBF, 121, 0, 1);
-    bad += check("CH1-4: CC120 / CC123 / CC121 on channels 5..16 leave parts 1..4 sounding", gate_note(&trk[1], 62) && gate_note(&trk[3], 40) && midi_owners[1] == 1u && trk[1].mw == 50);
+    queued(0xB6, 120, 0, 1); queued(0xB9, 123, 0, 2); queued(0xBF, 121, 0, 1);
+    bad += check("CH1-6: CC120 / CC123 / CC121 on channels 7..16 leave the parts sounding", gate_note(&trk[1], 62) && gate_note(&trk[3], 40) && midi_owners[1] == 1u && trk[1].mw == 50);
     queued(0xB1, 123, 0, 1); queued(0x83, 40, 0, 2);
-    bad += check("CH1-4: panic on channel 2 still works", !gate_note(&trk[1], 62) && !midi_owners[1] && !midi_owners[3]);
+    bad += check("CH1-6: panic on channel 2 still works", !gate_note(&trk[1], 62) && !midi_owners[1] && !midi_owners[3]);
 
     midi_test_reset(); song.sel = 2; song.g[G_ROUTE] = 1; trk[2].p[P_VOICE] = V_POLY; trk[2].p[P_SUS] = 127; events_block(CTL);
-    queued(0x90, 60, 100, 1); queued(0x94, 62, 100, 2); queued(0x99, 64, 100, 1); queued(0x9F, 65, 100, 2);
-    bad += check("SEL: channels 1, 5, 10, 16 all play the selected track", gate_note(&trk[2], 60) && gate_note(&trk[2], 62) && gate_note(&trk[2], 64) && gate_note(&trk[2], 65) && !gate_note(&trk[0], 60) && midi_owners[2] == 4u);
-    queued(0xEF, 127, 127, 1); queued(0xB9, 1, 66, 2); queued(0xD4, 33, 0, 1);
-    bad += check("SEL: bend, CC1 and aftertouch from channels 5..16 reach the selected track", midi_bend_target[2] == 512 && trk[2].mw == 66 && trk[2].at == 33);
-    queued(0xB4, 64, 127, 1); queued(0x84, 62, 0, 2);
-    bad += check("SEL: channel 5 pedal holds its note", gate_note(&trk[2], 62) && (midi_notes[4][62] & MIDI_PEDAL_NOTE));
+    queued(0x90, 60, 100, 1); queued(0x96, 62, 100, 2); queued(0x99, 64, 100, 1); queued(0x9F, 65, 100, 2);
+    bad += check("SEL: channels 1, 7, 10, 16 all play the selected track", gate_note(&trk[2], 60) && gate_note(&trk[2], 62) && gate_note(&trk[2], 64) && gate_note(&trk[2], 65) && !gate_note(&trk[0], 60) && midi_owners[2] == 4u);
+    queued(0xEF, 127, 127, 1); queued(0xB9, 1, 66, 2); queued(0xD6, 33, 0, 1);
+    bad += check("SEL: bend, CC1 and aftertouch from channels 7..16 reach the selected track", midi_bend_target[2] == 512 && trk[2].mw == 66 && trk[2].at == 33);
+    queued(0xB6, 64, 127, 1); queued(0x86, 62, 0, 2);
+    bad += check("SEL: channel 7 pedal holds its note", gate_note(&trk[2], 62) && (midi_notes[6][62] & MIDI_PEDAL_NOTE));
     song.g[G_ROUTE] = 0; events_block(CTL);
-    bad += check("SEL -> CH1-4 releases channels 5..16's notes (pedal-held too), keeps channel 1's",
+    bad += check("SEL -> CH1-6 releases channels 7..16's notes (pedal-held too), keeps channel 1's",
                  !gate_note(&trk[2], 62) && !gate_note(&trk[2], 64) && !gate_note(&trk[2], 65) && gate_note(&trk[2], 60) &&
-                 !midi_notes[4][62] && !midi_notes[9][64] && !midi_notes[15][65] && midi_owners[2] == 1u && !midi_ch[4].pedal);
-    bad += check(".. and resets their bend: each part follows its own channel 1..4", !midi_bend_target[2] && !midi_ch[15].bend);
+                 !midi_notes[6][62] && !midi_notes[9][64] && !midi_notes[15][65] && midi_owners[2] == 1u && !midi_ch[6].pedal);
+    bad += check(".. and resets their bend: each part follows its own channel 1..6", !midi_bend_target[2] && !midi_ch[15].bend);
     queued(0x80, 60, 0, 1);
     bad += check("channel 1's note-off still releases its note after the switch", !any_gate() && !midi_owners[2]);
     return bad;
@@ -286,14 +286,14 @@ static int route_test(void)
 static uint32_t out_last(void) { return mo_w != mo_r ? midi_out_q[(mo_w - 1u) % MQ] : 0u; }
 static int route_block_test(void)
 {
-    static const char *const NAME[6] = {"CH1-4", "SEL", "CH5-8", "CH9-12", "CH13-16", "TRACK"};
+    static const char *const NAME[4] = {"CH1-6", "SEL", "CH7-12", "TRACK"};   /* (DP3OYB: two blocks of six) */
     int bad = 0, ok = 1; uint32_t r, ch, i;
-    ok = GP[G_ROUTE].max == 5 && GP[G_ROUTE].def == 0 && ROUTE_TRACK == 5;
-    for (r = 0; r < 6u; r++) ok &= str_eq(GP[G_ROUTE].names[r], NAME[r]);
-    bad += check("ROUT: CH1-4 SEL (stored 0 1, as before), CH5-8 CH9-12 CH13-16 appended, 1.5.5 TRACK", ok);
-    for (r = 2; r <= 4u; r++) {
-        uint32_t b = (r - 1u) * 4u;
-        midi_test_reset(); song.sel = 2; song.g[G_ROUTE] = (int16_t)r;
+    ok = GP[G_ROUTE].max == 3 && GP[G_ROUTE].def == 0 && ROUTE_TRACK == 3;
+    for (r = 0; r < 4u; r++) ok &= str_eq(GP[G_ROUTE].names[r], NAME[r]);
+    bad += check("ROUT: CH1-6 SEL (stored 0 1), CH7-12, TRACK (DP3OYB)", ok);
+    {
+        uint32_t b = NTRK;
+        midi_test_reset(); song.sel = 2; song.g[G_ROUTE] = 2;
         trk[3].eng_req = trk[3].engine = 0u;               /* (a synth on track 4: its notes held as gates) */
         events_block(CTL);
         ok = midi_base() == (int32_t)b;
@@ -301,48 +301,46 @@ static int route_block_test(void)
             uint32_t n = 40u + ch;
             queued(0x90 | ch, n, 100, 1 + (ch & 1u));
             for (i = 0; i < NTRK; i++)
-                ok &= gate_note(&trk[i], n) == (ch >= b && ch < b + 4u && i == ch - b);
+                ok &= gate_note(&trk[i], n) == (ch >= b && ch < b + NTRK && i == ch - b);
         }
-        queued(0xE0 | (b + 1u), 127, 127, 1); queued(0xE0 | (b ? 0u : 4u), 127, 127, 1);
+        queued(0xE0 | (b + 1u), 127, 127, 1); queued(0xE0 | 0u, 127, 127, 1);
         ok &= midi_bend_target[1] == 512 && !midi_bend_target[0] && !midi_bend_target[2];
-        queued(0xB0 | (b + 2u), 7, 5, 1); queued(0xB0 | (b + 2u) % 16u, 1, 44, 1);
-        queued(0xB0 | (b + 4u) % 16u, 7, 9, 1);           /* (the next block's first channel: ignored) */
+        queued(0xB0 | (b + 2u), 7, 5, 1); queued(0xB0 | (b + 2u), 1, 44, 1);
+        queued(0xB0 | (b + NTRK), 7, 9, 1);                /* (the channel past the block: ignored) */
         ok &= trk[2].p[P_LEVEL] == 5 && trk[2].mw == 44 && trk[0].p[P_LEVEL] != 9 && trk[3].p[P_LEVEL] != 9;
-        queued(0xB0 | (b + 4u) % 16u, 123, 0, 1); queued(0xB0 | (b + 4u) % 16u, 120, 0, 1);
+        queued(0xB0 | (b + NTRK), 123, 0, 1); queued(0xB0 | (b + NTRK), 120, 0, 1);
         ok &= gate_note(&trk[0], 40u + b) && gate_note(&trk[3], 43u + b);
         queued(0xB0 | (b + 3u), 123, 0, 1);
         ok &= !gate_note(&trk[3], 43u + b) && gate_note(&trk[0], 40u + b);
-        bad += check(r == 2u ? "ROUT CH5-8: channels 5..8 play tracks 1..4 (notes, bend, CC map, CC1, panic); the rest ignored" :
-                     r == 3u ? "ROUT CH9-12: channels 9..12 play tracks 1..4; the rest ignored" :
-                               "ROUT CH13-16: channels 13..16 play tracks 1..4; the rest ignored", ok);
+        bad += check("ROUT CH7-12: channels 7..12 play tracks 1..6 (notes, bend, CC map, CC1, panic); the rest ignored", ok);
     }
     /* a switch between blocks: the old block's notes let go (pedal-held too), its bend reset */
     midi_test_reset(); song.g[G_ROUTE] = 2; events_block(CTL);
-    queued(0x94, 60, 100, 1); queued(0xB5, 64, 127, 1); queued(0x95, 62, 100, 1); queued(0x85, 62, 0, 1); queued(0xE4, 127, 127, 1);
+    queued(0x96, 60, 100, 1); queued(0xB7, 64, 127, 1); queued(0x97, 62, 100, 1); queued(0x87, 62, 0, 1); queued(0xE6, 127, 127, 1);
     ok = gate_note(&trk[0], 60) && gate_note(&trk[1], 62) && midi_bend_target[0] == 512;
-    song.g[G_ROUTE] = 3; events_block(CTL);
-    ok &= !gate_note(&trk[0], 60) && !gate_note(&trk[1], 62) && !midi_owners[0] && !midi_owners[1] && !midi_ch[4].bend &&
-          !midi_ch[5].pedal && !midi_bend_target[0];
-    queued(0x98, 64, 100, 1);
+    song.g[G_ROUTE] = 0; events_block(CTL);
+    ok &= !gate_note(&trk[0], 60) && !gate_note(&trk[1], 62) && !midi_owners[0] && !midi_owners[1] && !midi_ch[6].bend &&
+          !midi_ch[7].pedal && !midi_bend_target[0];
+    queued(0x90, 64, 100, 1);
     ok &= gate_note(&trk[0], 64);
     song.g[G_ROUTE] = 1; events_block(CTL);             /* -> SEL: nothing let go (every channel heard) */
     ok &= gate_note(&trk[0], 64);
-    queued(0x88, 64, 0, 1);
+    queued(0x80, 64, 0, 1);
     ok &= !any_gate();
-    bad += check("ROUT CH5-8 -> CH9-12 lets go of channels 5..8 (pedal-held too, bend reset); -> SEL keeps notes", ok);
-    /* the clock is not routed: an external clock runs with ROUT CH13-16 as with CH1-4 */
-    clock_setup(1); song.g[G_ROUTE] = 4; events_block(CTL);
+    bad += check("ROUT CH7-12 -> CH1-6 lets go of channels 7..12 (pedal-held too, bend reset); -> SEL keeps notes", ok);
+    /* the clock is not routed: an external clock runs with ROUT CH7-12 as with CH1-6 */
+    clock_setup(1); song.g[G_ROUTE] = 2; events_block(CTL);
     clock_packet(1, 0xFA, 2); clock_to(1, 2, 7);
     ok = song.playing && trk[0].seq_idx == 1u;
     clock_packet(1, 0xFC, 133);
     ok &= !song.playing;
     song.g[G_CLOCK] = 0; events_block(CTL);
-    bad += check("ROUT CH13-16: the USB clock (Start, pulses, Stop) runs the transport as ever", ok);
-    /* MIDI out: the keys send on the selected track's channel of the block (SEL, CH1-4: 1..4) */
+    bad += check("ROUT CH7-12: the USB clock (Start, pulses, Stop) runs the transport as ever", ok);
+    /* MIDI out: the keys send on the selected track's channel of the block (SEL, CH1-6: 1..6) */
     usb.config = 1;
     ok = 1;
-    for (r = 0; r <= 4u; r++) {
-        uint32_t want = (r >= 2u ? (r - 1u) * 4u : 0u) + 2u;
+    for (r = 0; r <= 2u; r++) {
+        uint32_t want = (r == 2u ? NTRK : 0u) + 2u;
         midi_test_reset(); song.g[G_ROUTE] = (int16_t)r; song.sel = 2; mo_r = mo_w; events_block(CTL);
         fm1_in.notes = 1u << 7; events_block(CTL);
         ok &= ((out_last() >> 8) & 0xFFu) == (0x90u | want);
@@ -351,7 +349,7 @@ static int route_block_test(void)
     }
     usb.config = 0; mo_r = mo_w;
     song.g[G_ROUTE] = 0; song.sel = 0; events_block(CTL);
-    bad += check("MIDI out: the keys of track 3 send on channel 3 (CH1-4, SEL), 7 (CH5-8), 11 (CH9-12), 15 (CH13-16)", ok);
+    bad += check("MIDI out: the keys of track 3 send on channel 3 (CH1-6, SEL), 9 (CH7-12)", ok);
     return bad;
 }
 /* 1.5.5 (#202, #143): MIDI IN TRACK, each track its own channel (song.mch: MENU > MIDI > T1..T4 CHANNEL): notes, bend, CC1,
@@ -378,11 +376,11 @@ static int route_track_test(void)
         for (ch = 0; ch < 16u; ch++) {
             queued(0x90 | ch, 40u + ch, 100, 1);
             for (i = 0; i < NTRK; i++)
-                ok &= gate_note(&trk[i], 40u + ch) == (ch < 4u && i == ch);
-            ok &= midi_slot(ch) == (ch < 4u ? (int32_t)ch : -1);
+                ok &= gate_note(&trk[i], 40u + ch) == (ch < NTRK && i == ch);
+            ok &= midi_slot(ch) == (ch < NTRK ? (int32_t)ch : -1);
         }
-        bad += check(r ? "TRACK, the default channels: channels 1..4 play tracks 1..4, 5..16 nothing (as CH1-4)" :
-                         "CH1-4 (for the comparison): channels 1..4 play tracks 1..4, 5..16 nothing", ok);
+        bad += check(r ? "TRACK, the default channels: channels 1..6 play tracks 1..6, 7..16 nothing (as CH1-6)" :
+                         "CH1-6 (for the comparison): channels 1..6 play tracks 1..6, 7..16 nothing", ok);
     }
     /* drums on 10, bass on 2, OMNI, OFF */
     midi_test_reset(); song.sel = 3; song.g[G_ROUTE] = ROUTE_TRACK; trk[0].p[P_VOICE] = trk[2].p[P_VOICE] = V_POLY;
@@ -390,10 +388,11 @@ static int route_track_test(void)
     tch(0, 9); tch(1, 1); tch(2, MCH_OMNI); tch(3, MCH_OFF);
     ok = mch_get(0) == 9u && mch_get(1) == 1u && mch_get(2) == MCH_OMNI && mch_get(3) == MCH_OFF &&
          song.mch[0] == 9u && song.mch[1] == 0u && song.mch[2] == MCH_OMNI;
-    ok &= midi_slot(9) == 0 && midi_slot(1) == 1 && midi_slot(0) == 2 && midi_slot(4) == 2 && midi_slot(15) == 2;
-    queued(0x99, 50, 100, 1); queued(0x91, 51, 100, 2); queued(0x94, 52, 100, 1); queued(0x90, 53, 100, 2);
+    ok &= midi_slot(9) == 0 && midi_slot(1) == 1 && midi_slot(0) == 2 && midi_slot(7) == 2 && midi_slot(15) == 2 &&
+          midi_slot(4) == 4;                                 /* (T5 on its own channel 5) */
+    queued(0x99, 50, 100, 1); queued(0x91, 51, 100, 2); queued(0x97, 52, 100, 1); queued(0x90, 53, 100, 2);
     ok &= gate_note(&trk[0], 50) && gate_note(&trk[1], 51) && gate_note(&trk[2], 52) && gate_note(&trk[2], 53) &&
-          !gate_note(&trk[3], 50) && !gate_note(&trk[3], 52) && midi_notes[9][50] == 1u && midi_notes[4][52] == 3u;
+          !gate_note(&trk[3], 50) && !gate_note(&trk[3], 52) && midi_notes[9][50] == 1u && midi_notes[7][52] == 3u;
     bad += check("TRACK: T1 on 10, T2 on 2, T3 OMNI (every other channel), T4 OFF (none; the selected track too)", ok);
     queued(0xE9, 127, 127, 1); queued(0xB9, 1, 77, 1); queued(0xD9, 66, 0, 1); queued(0xB9, 7, 0, 1);
     ok = midi_bend_target[0] == 512 && !midi_bend_target[1] && !midi_bend_target[3] && trk[0].mw == 77 && trk[0].at == 66 &&
@@ -440,15 +439,15 @@ static int route_track_test(void)
     bad += check("TRACK: T1 10 -> 11 lets go of channel 10 (pedal-held too, bend reset); 11 plays, 10 is ignored", ok);
     /* TRACK <-> a block */
     midi_test_reset(); song.g[G_ROUTE] = ROUTE_TRACK; events_block(CTL);
-    tch(1, 10);
-    queued(0x9A, 60, 100, 1);
-    song.g[G_ROUTE] = 2; events_block(CTL);                /* -> CH5-8: channel 7 is T3's there */
+    tch(1, 13);                                            /* (channel 14: in no block) */
+    queued(0x9D, 60, 100, 1);
+    song.g[G_ROUTE] = 2; events_block(CTL);                /* -> CH7-12: channel 9 is T3's there */
     ok = !gate_note(&trk[1], 60) && !midi_owners[1];
-    queued(0x96, 62, 100, 1);
+    queued(0x98, 62, 100, 1);
     ok &= gate_note(&trk[2], 62);
     song.g[G_ROUTE] = ROUTE_TRACK; events_block(CTL);
     ok &= !gate_note(&trk[2], 62);
-    bad += check("TRACK -> CH5-8 -> TRACK: each switch lets go of what the new routing does not hear", ok);
+    bad += check("TRACK -> CH7-12 -> TRACK: each switch lets go of what the new routing does not hear", ok);
     /* Program Change follows it (the main loop loads it) */
     midi_test_reset(); song.g[G_ROUTE] = ROUTE_TRACK; events_block(CTL);
     set_engine_of(&trk[0], 0); set_engine_of(&trk[1], 0); set_engine_of(&trk[2], 0);
@@ -458,7 +457,7 @@ static int route_track_test(void)
     frame();
     ok &= trk[0].preset == 3 && trk[2].preset == 0;
     bad += check("TRACK: a PC on channel 10 loads T1's; on 3 (T3 OFF) and 1 (no track) nothing", ok);
-    /* MIDI out: the keys of a track send on its channel (OMNI, OFF: its CH1-4 one) */
+    /* MIDI out: the keys of a track send on its channel (OMNI, OFF: its CH1-6 one) */
     usb.config = 1;
     ok = 1;
     for (r = 0; r < 3u; r++) {
@@ -589,8 +588,9 @@ static int cc_map_test(void)
     };
     int bad = 0, ok = 1; uint32_t i, e; int16_t before[P_COUNT];
     midi_test_reset();
-    bad += check("power-on parts: ANALOG, FM6, LOFI, DRUM", trk[0].eng_req == 0u && trk[1].eng_req == ENGI_FM6 &&
-                 trk[2].eng_req == 3u && trk[3].eng_req == ENGI_DRUM);
+    bad += check("power-on parts: ANALOG, ANALOG, FM6, DRUM, VOICE, GRAIN (DP3OYB)", trk[0].eng_req == 0u &&
+                 trk[1].eng_req == 0u && trk[2].eng_req == ENGI_FM6 && trk[3].eng_req == ENGI_DRUM && trk[4].eng_req == 5u &&
+                 trk[5].eng_req == 8u);
     for (i = 0; i < NELEM(COMMON); i++) {
         queued(0xB0, COMMON[i].cc, 127, 1);
         ok &= trk[0].p[COMMON[i].id] == TP[COMMON[i].id].max;
@@ -606,10 +606,10 @@ static int cc_map_test(void)
     bad += check("CC10 PAN: 0 left, 64 centre, 127 right", ok);
     queued(0xB0, 74, 127, 1); queued(0xB0, 71, 0, 1);
     bad += check("CC74 / CC71 on ANALOG: CUT / RES", trk[0].p[P_E4] == 127 && trk[0].p[P_E5] == 0);
-    queued(0xB1, 74, 64, 1); queued(0xB1, 74, 127, 1);
-    bad += check("CC74 on FM6 (channel 2): MLVL, bipolar (127: +63)", trk[1].p[P_E2] == 63);
-    memcpy(before, trk[1].p, sizeof before); queued(0xB1, 71, 99, 1);
-    bad += check("CC71 on FM6 (no resonance): ignored", !memcmp(before, trk[1].p, sizeof before));
+    queued(0xB2, 74, 64, 1); queued(0xB2, 74, 127, 1);
+    bad += check("CC74 on FM6 (channel 3): MLVL, bipolar (127: +63)", trk[2].p[P_E2] == 63);
+    memcpy(before, trk[2].p, sizeof before); queued(0xB2, 71, 99, 1);
+    bad += check("CC71 on FM6 (no resonance): ignored", !memcmp(before, trk[2].p, sizeof before));
     queued(0xB3, 74, 10, 1);
     bad += check("CC74 on DRUM (channel 4): TONE", trk[3].p[P_E2] == 10);
     for (e = 0, ok = 1; e < NENGINES; e++) {   /* the table names a continuous EDIT value of every engine */
@@ -660,6 +660,7 @@ static int learn_test(void)
     int bad = 0, ok;
     uint32_t i;
     int16_t before[P_COUNT], cut, lvl;
+    uint32_t gid;
     midi_test_reset();
     bad += check("MIDI LEARN: nothing learned at power-on (every older setting: all 0)", !ui.ml.on && !ml_count() &&
                  !ml_tab[0] && !memcmp(ml_tab, ml_tab + 1, 31));
@@ -667,12 +668,12 @@ static int learn_test(void)
     queued(0xB0, 20, 99, 1);
     bad += check("  an unlearned CC changes nothing (as before)", !memcmp(before, trk[0].p, sizeof before));
 
-    /* on: GLO + D4 */
-    lay_combo(B_GLO, white(5)); key_up(white(5)); frame();
+    /* on: GLO + C4 (1.2.0: FUNC's first; G4 in DP3OYB, D4 before) */
+    lay_combo(B_GLO, white(4)); key_up(white(4)); frame();
     ok = ui.ml.on && msg_is("MIDI LEARN ON") && ui.layer == LAYER_GLO;
-    ok &= ((leds_at(0) | leds_at(250)) >> white(5)) & 1u;          /* (lit: on) */
+    ok &= ((leds_at(0) | leds_at(250)) >> white(4)) & 1u;          /* (lit: on) */
     btn_up(B_GLO); frame();
-    bad += check("GLO + D4: MIDI LEARN on (the D4 cell / LED lit), the map closes with GLO", ok && ui.ml.on && !ui.layer);
+    bad += check("GLO + C4: MIDI LEARN on (the C4 box / LED lit; 1.2.0 moved it), the map closes with GLO", ok && ui.ml.on && !ui.layer);
     queued(0xB0, 20, 99, 1); frame();
     bad += check("  no parameter picked yet: a CC learns nothing, sets nothing", !ml_count() &&
                  !memcmp(before, trk[0].p, sizeof before));
@@ -703,16 +704,17 @@ static int learn_test(void)
     bad += check("  ROUT CH1-4: CC20 on channel 10 is ignored as before", trk[0].p[P_E4] == 1);
 
     /* the standard map: a learned CC no longer reaches it; GLO's knobs pick a track's LEVEL */
-    btn_down(B_GLO); frame();
-    turn(EN_K2, 2);
-    ok = ui.ml.pick && ui.ml.trk == 1u && ui.ml.id == P_LEVEL;
+    btn_down(B_GLO); frame();                                       /* (DP3OYB: GLO's knobs are the selected track's */
+    turn(EN_K4, 2);                                                 /* engine knobs; 4: ANALOG's REL) */
+    gid = ENGINES[trk[0].eng_req]->knob[3];
+    ok = ui.ml.pick && ui.ml.trk == 0u && ui.ml.id == gid && gid != P_E4 && gid != P_E5;
     btn_up(B_GLO); frames(300);
     queued(0xB0, 74, 10, 1); frame();
-    ok &= ml_entry(74, 1, P_LEVEL) && msg_is("CC74 -> T2 LVL");
+    ok &= ml_entry(74, 0, gid);
     cut = trk[0].p[P_E4];
     queued(0xB0, 74, 127, 1);
-    ok &= trk[1].p[P_LEVEL] == TP[P_LEVEL].max && trk[0].p[P_E4] == cut;
-    bad += check("  GLO + KNOB 2 picks T2 LEVEL; CC74 learned: T2 LEVEL, no more T1 CUT (the standard map)", ok);
+    ok &= trk[0].p[gid] == track_desc(&trk[0], gid)->max && trk[0].p[P_E4] == cut;
+    bad += check("  GLO + KNOB 4 picks T1's engine knob 4; CC74 learned: that, no more T1 CUT (the standard map)", ok);
 
     /* one CC one parameter, a parameter one CC */
     go_title("EDIT 2");
@@ -729,9 +731,9 @@ static int learn_test(void)
     /* OCT- clears the picked parameter's CC; no octave */
     turn(EN_K2, -1);
     press(B_OCTDN);
-    ok = !ml_cc_of(0, P_E5) && msg_is("T1 RES CC CLEARED") && song.octave == 0 && ui.ml.on;
+    ok = !ml_cc_of(0, P_E5) && msg_is("T1 RES CC CLEARED") && song.octave[song.sel] == 0 && ui.ml.on;
     press(B_OCTDN);
-    ok &= msg_is("NO CC TO CLEAR") && song.octave == 0;
+    ok &= msg_is("NO CC TO CLEAR") && song.octave[song.sel] == 0;
     memcpy(before, trk[0].p, sizeof before);
     queued(0xB0, 21, 50, 1);
     ok &= !memcmp(before, trk[0].p, sizeof before) && ml_count() == 1u;
@@ -759,16 +761,16 @@ static int learn_test(void)
 
     /* OCT+: done; a CC is no longer taken */
     press(B_OCTUP);
-    ok = !ui.ml.on && msg_is("LEARN DONE") && song.octave == 0 && !ml_arm;
+    ok = !ui.ml.on && msg_is("LEARN DONE") && song.octave[song.sel] == 0 && !ml_arm;
     queued(0xB0, 74, 0, 1);
-    ok &= trk[1].p[P_LEVEL] == TP[P_LEVEL].min;
+    ok &= trk[0].p[gid] == track_desc(&trk[0], gid)->min;
     press(B_OCTUP);
-    ok &= song.octave == 1;
-    song.octave = 0;
+    ok &= song.octave[song.sel] == 1;
+    { uint32_t k_; for (k_ = 0; k_ < NTRK; k_++) song.octave[k_] = (int8_t)(0); }
     bad += check("OCT+: LEARN DONE (the map stays, OCT± shift the octave again)", ok);
-    lay_combo(B_GLO, white(5)); key_up(white(5)); btn_up(B_GLO); frame();
-    lay_combo(B_GLO, white(5)); key_up(white(5)); btn_up(B_GLO); frame();
-    bad += check("GLO + D4 twice: on, then LEARN DONE", !ui.ml.on && msg_is("LEARN DONE"));
+    lay_combo(B_GLO, white(4)); key_up(white(4)); btn_up(B_GLO); frame();
+    lay_combo(B_GLO, white(4)); key_up(white(4)); btn_up(B_GLO); frame();
+    bad += check("GLO + C4 twice: on, then LEARN DONE", !ui.ml.on && msg_is("LEARN DONE"));
 
     /* MENU > MIDI > LEARN CLEAR (1.5): OCT+ clears every learned CC */
     hold(B_HOME);
@@ -784,7 +786,7 @@ static int learn_test(void)
     hold(B_HOME);
     ok &= ui.menu == 1 && ui.menu_sel == MI_LCLEAR;
     press(B_OCTUP); press(B_OCTUP);
-    ok &= !ml_count() && msg_is("LEARN CLEARED") && !ui.menu && !ui.confirm && song.octave == 0;
+    ok &= !ml_count() && msg_is("LEARN CLEARED") && !ui.menu && !ui.confirm && song.octave[song.sel] == 0;
     memcpy(before, trk[1].p, sizeof before);
     queued(0xB0, 74, 3, 1);
     ok &= !memcmp(before, trk[1].p, sizeof before) && trk[0].p[P_E4] == 3;   /* (CC74: the standard map again) */
@@ -795,7 +797,7 @@ static int learn_test(void)
 
     /* the stored codes with 1.5's parameters (the INSERT 96..100, TYPE 101, ESYNC 102, P_E0 103): a common parameter
      * id + 1, below ML_E0; an engine one ML_E0 + k whatever P_E0 is; every id back as it went in */
-    ok = P_E0 == 106u && P_COUNT == 114u && P_E0 < ML_E0;   /* (1.8: AFTERTOUCH's three before P_E0) */
+    ok = P_E0 == 112u && P_COUNT == 120u && P_E0 < ML_E0;   /* (1.8: AFTERTOUCH's three before P_E0; DP3OYB: 6 more) */
     for (i = 0; i < P_COUNT; i++)
         ok &= ml_id(ml_code(i)) == i && (i < P_E0 ? ml_code(i) == i + 1u && ml_code(i) < ML_E0 : ml_code(i) == ML_E0 + i - P_E0);
     ok &= ml_id(0) == P_COUNT && ml_id(P_E0 + 1u) == P_COUNT && ml_id(ML_E0 - 1u) == P_COUNT;   /* (no such parameter) */
@@ -807,8 +809,24 @@ static int learn_test(void)
     queued(0xB0, 31, 127, 1);
     queued(0xB0, 33, 127, 1);
     ok &= trk[1].p[P_IMIX] == 0 && trk[2].p[P_ESYNC] == 1 && trk[3].p[P_E0 + 3u] == param_desc_of(eng_idx(trk[3].eng_req), P_E0 + 3u)->max;
-    bad += check("MIDI LEARN codes with 1.5's P_E0 103: common ids + 1 (INSERT MIX, ESYNC), engine ML_E0 + k; all ids round trip", ok);
+    bad += check("MIDI LEARN codes (P_E0 112): common ids + 1 (INSERT MIX, ESYNC), engine ML_E0 + k; all ids round trip", ok);
     memset(favorites.factory[14], 0, 32);
+    {   /* DP3OYB: T5 / T6 learned (their third track bit in ml_hi): each its own track and parameter, kept by the settings */
+        persist_t pr;
+        memset(&pr, 0, sizeof pr);
+        ok = ml_learn(34, 4, P_PAN) == 1u && ml_learn(35, 5, P_E0 + 1u) == 1u && ml_learn(36, 1, P_PAN) == 1u;
+        ok &= ml_cc_of(4, P_PAN) == 35u && ml_cc_of(5, P_E0 + 1u) == 36u && ml_cc_of(1, P_PAN) == 37u && !ml_cc_of(0, P_PAN);
+        trk[4].p[P_PAN] = trk[0].p[P_PAN] = trk[1].p[P_PAN] = 0;
+        queued(0xB0, 34, 127, 1); queued(0xB0, 35, 127, 1);
+        ok &= trk[4].p[P_PAN] == TP[P_PAN].max && !trk[0].p[P_PAN] && !trk[1].p[P_PAN] &&
+              trk[5].p[P_E0 + 1u] == param_desc_of(eng_idx(trk[5].eng_req), P_E0 + 1u)->max;
+        settings_export(&pr);
+        memset(favorites.factory[14], 0, 32); ml_hi = 0;
+        ok &= settings_import(&pr, sizeof pr) == 1 && ml_cc_of(4, P_PAN) == 35u && ml_cc_of(5, P_E0 + 1u) == 36u &&
+              ml_cc_of(1, P_PAN) == 37u;
+        bad += check("MIDI LEARN on T5 / T6: their own track and parameter (CC34 T5 PAN, CC35 T6 E2), kept by the settings", ok);
+        memset(favorites.factory[14], 0, 32); ml_hi = 0;
+    }
     return bad;
 }
 /* 1.5.1 (#179): MIDI Program Change. The audio side only notes it (ui.mpc); the main loop loads it, as PRESETS
@@ -947,11 +965,11 @@ static int pc_test(void)
     /* ROUT */
     midi_test_reset();
     set_engine_of(&trk[0], 0); set_engine_of(&trk[1], 0); set_engine_of(&trk[2], 0);
-    pc(4, 3); pc(9, 3);
-    ok = !ui.mpc[0] && !ui.mpc[1] && !ui.mpc[2] && !ui.mpc[3];
+    pc(6, 3); pc(9, 3);
+    ok = !ui.mpc[0] && !ui.mpc[1] && !ui.mpc[2] && !ui.mpc[3] && !ui.mpc[4] && !ui.mpc[5];
     frame();
     ok &= trk[0].preset == 0;
-    bad += check("  ROUT CH1-4: a PC on channels 5..16 is ignored", ok);
+    bad += check("  ROUT CH1-6: a PC on channels 7..16 is ignored", ok);
     song.g[G_ROUTE] = 1;
     song.sel = 2;
     pc(9, 3); frame();
@@ -959,11 +977,11 @@ static int pc_test(void)
     song.g[G_ROUTE] = 2;
     song.sel = 0;
     events_block(CTL);
-    pc(5, 1); pc(0, 2); frame();
+    pc(7, 1); pc(0, 2); frame();
     ok &= trk[1].preset == 1 && trk[0].preset == 0;
     song.g[G_ROUTE] = 0;
     events_block(CTL);
-    bad += check("  ROUT SEL: any channel the selected track; CH5-8: channel 6 track 2, channel 1 ignored", ok);
+    bad += check("  ROUT SEL: any channel the selected track; CH7-12: channel 8 track 2, channel 1 ignored", ok);
 
     /* TRS: one data byte, running status */
     um_byte(0xC1); um_byte(2); events_block(CTL);

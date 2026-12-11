@@ -7,10 +7,10 @@
  * zoom: no longer used (the large readout); kept as it was saved, unless it holds the LEDS setting (panel.c).
  * favorites.factory[15][28..31]: CLICK / CLICK LEVEL / COUNT-IN (1.1), STYLE, MENU's flags, the layers seen (bytes no
  * engine uses; 0 in older settings = every one's default); [15][27]: SCREEN OFF (1.1.5; 0 = 30 MIN, the default);
- * [15][26]: MENU > DISPLAY > HOME (1.3; 0 = SCOPE, 1 TRACKS, 2 LEVELS (1.5), ui.c ui_home_view);
+ * [15][26]: MENU > DISPLAY > HOME (1.3; DP3OYB: 0 = TRACKS, 1 SCOPE, ui.c ui_home_view);
  * [15][24]: MENU's 1.2 flags SCOPE MIX, STEP PREVIEW ON, CHORD ENTRY ADD (bits 0-2, ui.c ui_prefs2; 0 = the defaults),
  *   1.5 HELP ON (bit 3), 1.5.5 SELECT PAGE (bit 4; 0 = BPM, as before), 1.5.5 SCREEN WAKE PANEL (bit 5; 0 = +MIDI);
- *   1.6.1 2ND CORE ON (bit 7; 0 = OFF, one core, as before);
+ *   1.6.1 2ND CORE (bit 7; 1.2.0: set = OFF, 0 = ON the default; 1.6.1 stored ON there, so it reads as OFF);
  * [15][13]: the ADPCM engine's favourites (1.8, favorites.c fav_bit: bit k = factory preset k; 0 = none, as before);
  * [15][10]: MENU > ANIM IDLE (1.2, Discussion #135, ui.c ui_idle: bit 0; 0 = off, ANIM as its bit in MENU's flags says);
  * [15][11]: PRESETS > LIST's category (1.2, Discussion #90, ui.c ui_lcat: 0 none = ALL / FAV as favorites.filter says);
@@ -26,7 +26,8 @@ typedef struct {
     uint32_t bold;
     struct { uint8_t factory[16][32]; uint32_t user, filter; } favorites;
     uint8_t last_slot;              /* 1-indexed last saved/loaded project slot (1..CHAIN_SILENT), 0 = none */
-    uint8_t _pad_lsp[3];
+    uint8_t ml_hi[2];               /* DP3OYB: MIDI LEARN's third track bit of each entry (midi_control.c ml_hi); 0 before */
+    uint8_t _pad_lsp[1];
 } persist_t;
 #define PERSIST_MAGIC 0x50455235u   /* "PER5": added last_slot */
 #define PERSIST_MAGIC_V4 0x50455234u
@@ -40,7 +41,7 @@ static int settings_import(persist_t *p, int n)
     int old2 = n == (int)(sizeof *p - 4u - sizeof p->favorites - sizeof p->bold) && p->magic == 0x50455232u;
     int old1 = n == (int)(8u + sizeof(panel_t)) && p->magic == 0x50455231u;
     if (!(current || old4 || old3 || old2 || old1)) return 0;
-    if (old4 || old3 || old2 || old1) p->last_slot = 0;
+    if (old4 || old3 || old2 || old1) { p->last_slot = 0; p->ml_hi[0] = p->ml_hi[1] = 0; }
     if (old1) {
         panel_t old;
         memcpy(&old, (uint8_t *)p + 8, sizeof old);
@@ -48,7 +49,7 @@ static int settings_import(persist_t *p, int n)
         p->lowcut = p->zoom = 0;
     }
     if (old1 || old2) p->bold = 0;
-    if (!current) memset(&p->favorites, 0, sizeof p->favorites);
+    if (!current && !old4) memset(&p->favorites, 0, sizeof p->favorites);   /* (PER4 has them: only PER5's last_slot is new) */
     if (p->favorites.factory[15][29] > 1u)        /* STYLE (ui.c ui_style): 2, the retired PIXEL = LINE; unknown = FLAT */
         p->favorites.factory[15][29] = p->favorites.factory[15][29] == 2u ? 1u : 0u;
     {   /* CLICK, CLICK LEVEL, COUNT-IN (ui.c ui_rec_prefs): two bits each, 3 is no value: the default (0) */
@@ -62,7 +63,7 @@ static int settings_import(persist_t *p, int n)
         p->favorites.factory[15][27] = 0;
     if (p->favorites.factory[15][11] > 8u)         /* PRESETS LIST's category (1.2, ui.c ui_lcat, CAT_*): unknown = none */
         p->favorites.factory[15][11] = 0;
-    /* [15][26] HOME (1.3, ui.c ui_home_view): kept as saved; a value this firmware does not know draws SCOPE */
+    /* [15][26] HOME (1.3, ui.c ui_home_view): kept as saved; a value this firmware does not know draws TRACKS */
     {   /* CUSTOM (1.6, #244, favorites.c ui_cpal): [15][0..9] five RGB565 colours, [12] bit 0 stored, bit 1 in use, bit 2 the 1.7 layout. Anything else
          * in [12], or colours without the stored flag: none (zero). The colours themselves are whatever the user chose */
         uint8_t *f = p->favorites.factory[15];
@@ -82,6 +83,9 @@ static int settings_import(persist_t *p, int n)
     settings_leds = (uint8_t)leds_from_stored(p->zoom);
 #ifdef FELUCCA_FAVORITES
     memcpy(&favorites, &p->favorites, sizeof favorites);
+#ifdef ML_N
+    ml_hi = (uint16_t)(p->ml_hi[0] | p->ml_hi[1] << 8);   /* (with the entries it belongs to) */
+#endif
     favorites.filter = favorites.filter == 1u;
 #if defined(FM4_NPRESETS) && !FELUCCA_FM4
     {   /* DIGITAL's starred presets (engine 1, retired) -> the FM6 presets that cover them (fm4_convert.c) */
@@ -116,6 +120,9 @@ static void settings_export(persist_t *p)
     p->bold = hold_to_stored(p->bold, settings_hold);
 #ifdef FELUCCA_FAVORITES
     memcpy(&p->favorites, &favorites, sizeof favorites);
+#ifdef ML_N
+    p->ml_hi[0] = (uint8_t)ml_hi; p->ml_hi[1] = (uint8_t)(ml_hi >> 8);
+#endif
 #endif
     p->last_slot = proj_last_slot;
 }

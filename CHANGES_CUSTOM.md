@@ -2,6 +2,57 @@
 
 ---
 
+## v1.2.0
+
+### EDIT > PARTS: per-part LEVEL, DECAY and TUNE
+
+**Files:** `firmware/src/ui_parts.c` (new), `firmware/src/eng_drum.c`, `firmware/src/params.c`, `firmware/src/ui.c`, `firmware/src/ui_input.c`, `firmware/src/project.c`, `firmware/src/upreset.c`
+
+On DRUM tracks, the LANES and LANES 2 pages are replaced by one page, PARTS. It shows a table of the eight parts (BD SD CP CH OH TM RS CB) with DECAY, TUNE and LEVEL for each. K1 picks the part, K2 sets DECAY, K3 sets TUNE and K4 sets LEVEL, from 1 to 100 % in steps of 3. DECAY and TUNE start at 52 %, which is the kit as designed. Black keys 1 to 8 also pick a part: all eight are lit and the picked one breathes. On a DRUM track, HOME > KNOBS uses the same four knobs. The values are saved in projects and user presets, and loading a factory preset resets them.
+
+### DRUM keyboard: black keys play the eight parts
+
+**Files:** `firmware/src/eng_drum.c`, `firmware/src/seq.c`
+
+At the centre octave, black keys 1 to 8 now play BD SD CP CH OH TM RS CB on every kit, which matches PARTS and the drum grid. The white keys play the remaining GM drum sounds once each, from low to high. OCT - and OCT + keep the chromatic GM map. When recording from PARTS or the grid, the sequencer now stores the part that sounded rather than the plain keyboard note. MIDI notes are unchanged.
+
+### Mod matrix
+
+**Files:** `firmware/src/mod.c`, `firmware/src/params.c`
+
+- New destinations MOD1 to MOD4 modulate the other slots' amounts.
+- SRC and DST lists are in A to Z order, with OFF first.
+- On DRUM tracks there are per-part destinations DCYBD to DCYCB and TUNBD to TUNCB.
+- Fixed: 2RATE and 1FADE as destinations had no effect in some cases.
+
+### GLO hold layer redesigned
+
+**Files:** `firmware/src/ui_layer.c`, `firmware/src/ui_input.c`
+
+The keys are now in four groups: PART (F3 to A#3), FUNC (C4 to D#4: LEARN, FILL, TAP, STOP), SOLO (F4 to A#4) and DRUM lane mutes (C5 to G5). DRUM lane mutes have moved here from EDIT and work on the selected DRUM track, or the last-selected one. UNMUTE ALL is removed. The screen draws the key map.
+
+### 2ND CORE on by default
+
+**Files:** `firmware/src/ui.c`, `firmware/src/menu_items.c`, `firmware/src/main.c`
+
+MENU > 2ND CORE now defaults to ON. A unit that had it set to OFF keeps that setting.
+
+### Fixes
+
+- RESTORE LAST never worked, because the autosave did not fit its storage area. It now has room of its own (`storage.c`).
+- Saved favourites and UI settings were wiped by the settings migration. Settings were also reset on every boot when the stored palette was out of range (`settings_persist.c`, `panel.c`).
+- Backups read project slots from the wrong cache and missed slot E (`editor_backup.c`, `web/fm1backup.js`).
+- MIDI IN channels for T5 and T6 were lost in saved projects. MIDI LEARN entries on T5 and T6 were corrupted (`project.c`, `midi_learn.c`).
+- Old-format project import read the wrong tracks (`project.c`).
+- T5 and T6 were muted the first time the FX layer was used (`perform.c`).
+- Very short MIDI drum notes could be silenced (`voice.c`).
+- REC did not arm while another layer was held, and tap-then-hold on REC could start playback (`ui_input.c`).
+- The FX layer drew the T5 and T6 mute cells off-screen. Other layout fixes were made on TRACKS, MIXER and the splash (`ui_layer.c`, `ui_draw.c`).
+- Added missing HELP hints for 1LFO, 1LFO AMT, 2LFO, TRIGS and TRACKS.
+- The test suite was brought up to date and passes in full.
+
+---
+
 ## v1.1.9
 
 ### Moving-average scope on every page

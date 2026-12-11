@@ -2,14 +2,14 @@
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
 /* 1.5.5 sequencer (#209 #186 #85), on the real sequencer and UI sources (with the stubs of tests/ui_test.c):
  *   CONDITIONS  a step's 1:2 .. 4:4 by the track's loops (each track its own LEN), counted from PLAY, RESTART, each SONG
- *               section; FILL / !FILL with GLO + E4 held (and the GLO lock); a NUDGE early step 1 the next loop's; a
+ *               section; FILL / !FILL with GLO + C#4 held (and the GLO lock); a NUDGE early step 1 the next loop's; a
  *               failed condition applies no lock; a step without one rolls its chance as before (the same draws)
  *   the knob    DETAIL's KNOB 1 past 100 % into the conditions (one a detent, a fast turn stops at 100), AUTOMATION's
  *               COND rows, the marks, EDIT back to 100 %
  *   storage     FUN10 round trip (the chance byte 102..112), proj_bound, a byte past them refused; what 1.5 / 1.5.1 do
  *               with it (their proj_unpack's rule, copied: a project holding a condition is refused, one without loads)
  *   editor      STEP_SET / TRACK_STEP's condition byte (INFO 4B 01 0B), a chance of 100 without it keeps the condition
- *   EUCLID      (SEQ TOOLS F4) hits / steps / rotation, DRUM lane or notes (the step's own or the root), the live
+ *   EUCLID      (SEQ TOOLS D4) hits / steps / rotation, DRUM lane or notes (the step's own or the root), the live
  *               preview, OCT+ applies, OCT- cancels, one undo
  *   DOUBLE HALF (SEQ TOOLS D5 E5) LEN x2 (up to 64) / half, ties, locks and the steps' own fields with them, one undo
  * Built and run by tests/run_tests.sh. */
@@ -193,8 +193,8 @@ static int cond_song(void)
         track_defaults_steps(&trk[i]);
     project_save(0);
     chain_config.count = 2;
-    chain_config.row[0] = (chain_row_t){{0, 0, 0, 0}, 4};
-    chain_config.row[1] = (chain_row_t){{0, 0, 0, 0}, 2};
+    chain_config.row[0] = (chain_row_t){{0, 0, 0, 0, 0, 0}, 4};
+    chain_config.row[1] = (chain_row_t){{0, 0, 0, 0, 0, 0}, 2};
     ok = chain_prepare() == 0;
     while (n < 256u && i++ < 40000u && (chain.running || chain.armed)) {
         uint32_t v0 = vage, k;
@@ -290,19 +290,19 @@ static int cond_ui(void)
     return bad;
 }
 
-/* the FILL key: GLO + E4 held; the lock (two taps) and E4 */
+/* the FILL key: GLO + C#4 held (1.2.0: FUNC's second); the lock (two taps) and E4 */
 static int fill_key(void)
 {
     int bad = 0, ok;
     melody(1);
     frames(400);
     btn_down(B_GLO); frames(100);
-    key_down(key_at(0, 6)); frames(50);                /* E4: white place 6 */
+    key_down(key_at(1, 3)); frames(50);                /* C#4: black place 3 (1.2.0: FUNC LEARN FILL TAP STOP) */
     ok = seq_fill == 1u && ui.layer == LAYER_GLO;
-    key_up(key_at(0, 6)); frames(50);
+    key_up(key_at(1, 3)); frames(50);
     ok &= !seq_fill;
     btn_up(B_GLO); frames(400);
-    bad += check("FILL: GLO + E4 held is FILL, let go it is not", ok);
+    bad += check("FILL: GLO + C#4 held is FILL, let go it is not", ok);
     ui_power_on();
     return bad;
 }
@@ -337,7 +337,8 @@ static int cond_store(void)
     ok &= proj_pack(&pk, &a) && proj_import(&b, &pk, sizeof pk);
     for (i = 0; i < NCOND; i++)
         ok &= step_cond(&b.t[0].step[i]) == 1u + i;
-    bad += check("FUN10: the conditions round trip (the chance byte 102..112), the size unchanged", ok && sizeof pk == 3840u);
+    bad += check("FUNC (DP3OYB's format): the conditions round trip (the chance byte 102..112), the size unchanged",
+                 ok && sizeof pk == PROJ_STORE_SIZE);
     bad += check("  1.5 / 1.5.1's rule refuses a project holding one (the slot reads empty there), one without loads",
                  old0 && !old_accepts(&pk));
     pk.raw[68u + P_COUNT + 2u + 8u] = 113;
@@ -381,12 +382,12 @@ static int test_euclid(void)
     go_page(GR_ROLL); frame();
     eu.steps = 0;                                      /* (the first EUCLID since the power came: 4 / 16) */
     btn_down(B_SEQ); frame();
-    tkey(7);                                           /* F4: EUCLID */
+    tkey(5);                                           /* D4: EUCLID (DP3OYB) */
     ok = eu.on && eu.hits == 4u && eu.steps == 16u && !eu.rot && msg_is("EUCLID 4/16") && eu_rest_but(t, 16, 4, 16, 0);
     ok &= t->step[0].note[0] == 60 && (t->step[0].flags & SF_ACCENT) && t->step[1].time == ST_TIE &&   /* C4 kept, its tie */
           t->step[4].note[0] == 60 && t->step[8].note[0] == 60 && t->step[4].n == 1u && !t->step[4].flags &&   /* the root */
           t->step[5].time == ST_REST && t->step[30].note[0] == 90;
-    bad += check("EUCLID (F4): 4 / 16 at once: a NOTE step kept (C4, its accent and tie), the root on the new hits, the "
+    bad += check("EUCLID (D4): 4 / 16 at once: a NOTE step kept (C4, its accent and tie), the root on the new hits, the "
                  "rest emptied; past LEN untouched", ok);
     kt(EN_K1, 1);
     ok = eu.hits == 5u && eu_rest_but(t, 16, 5, 16, 0) && msg_is("EUCLID 5/16");
@@ -408,7 +409,7 @@ static int test_euclid(void)
     oct_back();
     ok = !eu.on && !memcmp(t->step, ref, sizeof ref) && tl_lock_at5() && msg_is("EUCLID CANCELLED") && ui.layer == LAYER_SEQ;
     bad += check("  OCT-: cancelled, the steps as they were (the layer stays open)", ok);
-    tkey(7);
+    tkey(5);
     kt(EN_K1, 4);                                      /* 4 + .. back to 4 hits: (0 -> 4) */
     ok = eu.hits == 4u && eu.on;
     oct_fwd();
@@ -419,7 +420,7 @@ static int test_euclid(void)
     bad += check("  SAVE held: one undo for all of it (the steps and the lock back)",
                  !memcmp(t->step, ref, sizeof ref) && tl_lock_at5());
     btn_down(B_SEQ); frame();
-    tkey(7);
+    tkey(5);
     ok = eu.on;
     btn_up(B_SEQ); frame();
     ok &= !eu.on && eu_rest_but(t, 16, 4, 16, 2) && !ui.layer;
@@ -437,7 +438,7 @@ static int test_euclid(void)
         go_page(GR_ROLL); frame();
         eu.steps = 0;
         btn_down(B_SEQ); frame();
-        tkey(7);
+        tkey(5);
         ui.mpc[1] = 0x80u | 2u;                       /* (the ISR's note of it: midi_control.c mpc_io) */
         frame();
         ok = eu.on && undo.trk == 2u;                  /* (the load's copy now) */
@@ -448,7 +449,7 @@ static int test_euclid(void)
             ok &= t->step[i].time != ST_NOTE || t->step[i].note[0] != 72;
         oct_back();
         ok &= !eu.on && !memcmp(t->step, ref, sizeof ref) && !memcmp(t2->step, ref2, sizeof ref2);
-        tkey(7);
+        tkey(5);
         ui.mpc[1] = 0x80u | 3u;
         frame();
         kt(EN_K1, 1);                                  /* (5 kept: 6 / 16) */
@@ -476,7 +477,7 @@ static int test_euclid(void)
         eu.steps = 0;
         btn_down(B_SEQ); frame();
         key_down(black(3)); frame(); key_up(black(3)); frame();   /* the closed hat */
-        tkey(7);
+        tkey(5);
         kt(EN_K1, 1);                                  /* 5 / 16 */
         for (m = 0, i = 0; i < 16u; i++)
             m |= ((step_lanes(&TSEL->step[i]) >> 3) & 1u) << i;

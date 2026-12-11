@@ -4,8 +4,9 @@
  * BELL. Before 1.0 it was PHYS's MODEL DRUM; projects and user presets saved then load as this engine
  * (drum_from_phys in core.h).
  *
- * Keys and notes: the keys play the General MIDI drum map with the kick on the first C (C KICK, C# RIM,
- * D SNARE, D# CLAP, F# HAT CL, A# HAT OP, F G A B C D TOMS, C# CYM, G# BELL; OCT -/+ move it), and a note
+ * Keys and notes: the black keys 1..8 play the eight sounds (1.2.0: BD SD CP CH OH TM RS CB, as EDIT > PARTS and the
+ * drum grid; the other keys the rest of the GM map, drum_keys; OCT -/+ the GM map in order, the first C the kick,
+ * as every key did before), and a note
  * plays its GM drum (35..81: kicks, snares, toms, hats, cymbals, bells, congas, claves; other notes as
  * their octave of 36..47), so GM patterns and MIDI parts play as they did on SAMPLE PERC (retired: its sounds
  * load as this engine, core.h drum_from_perc).
@@ -18,7 +19,7 @@
  * designed, +-12 semitones), TONE, DECY and SNAP (each lane's extra: the kick's drive, the snare's snappiness,
  * the clap's spread, the hats' noise, the toms' bend, the rim's drive, the bell's strike) move every lane from its designed value. ACC
  * is the accent at full velocity (velocity scales it), DRV a soft clip on every hit (x1..x4, level kept).
- * Each lane has its LEVEL (P_LN0..P_LN7, EDIT > LANES / LANES 2, #97: square law, 100 % the kit as designed, the
+ * Each lane has its LEVEL (P_LN0..P_LN7, EDIT > PARTS (1.2.0; LANES / LANES 2 before), #97: square law, 100 % the kit as designed, the
  * default, so every older sound plays as it did), on the voice amplitude after the knee (a quieter lane is cleaner).
  * A hit keeps the drum and the variant it was struck with; the knobs move it while it rings.
  *
@@ -68,6 +69,49 @@ ENG_MEM_FITS("DRUM", sizeof(drum_lane_t) * DV_NLANE);
  * next one after unmuting plays whole; the keys and MIDI still play the lane. Performance state: not saved, not recorded, no undo; a sound load into the
  * track (ui.c load_begin) and a project load (project_restore_runtime) clear it, power-off too */
 static uint8_t drum_mute[NPART];
+/* 1.2.0: the matrix's offsets to each part's drum sounds' DECAY and TUNE for the block it renders (mod.c DCYBD .. TUNCB,
+ * the knobs' units, the slots' sum at most +-127: a whole range; 0 outside the matrix's block, mod_end) */
+static int8_t drum_mdec[NPART][8] __attribute__((section(".pool")));   /* (the pool: .data + .bss keep their */
+static int8_t drum_mtun[NPART][8] __attribute__((section(".pool")));   /* headroom, build.py) */
+/* 1.2.0: EDIT > PARTS (ui_parts.c): each track's drum sounds' own DECAY ([0]) and TUNE ([1]), 1..100 % on the knob's
+ * steps 1 4 7 .. 100; 0 = DP_DEF, the kit as designed (52 %: the step nearest the middle; every older sound, a power-on,
+ * a sound load). A track's own whatever its engine (a DRUM sound plays them); a factory sound loaded sets them back
+ * (ui.c apply_preset_to); saved with projects (project.c PROJ_DP_OFF) and user presets (upreset.c UP_DP_AT), in the
+ * SAVE-held undo with the sound. Added to the knobs' (TUNE, DECY) and the matrix's: 1 % -64, DP_DEF 0, 100 % +63 */
+#define DP_DEF 52u
+static uint8_t drum_pt[NTRK][2][8] __attribute__((section(".pool")));
+static uint32_t dp_pct(uint32_t v) { return v && v <= 100u ? v : DP_DEF; }
+static int32_t dp_off(uint32_t v)                    /* a percentage -> the knobs' units, -64..63 */
+{
+    int32_t d = (int32_t)dp_pct(v) - (int32_t)DP_DEF;
+    return d < 0 ? d * 64 / 51 : d * 63 / 48;
+}
+/* 6 bits for a project / a user preset: 0 = DP_DEF, n = the step n - 1 (1 + 3 (n - 1) %) */
+static uint32_t dp_code(uint32_t v) { v = dp_pct(v); return v == DP_DEF ? 0u : (v - 1u) / 3u + 1u; }
+static uint8_t dp_of_code(uint32_t c) { return (uint8_t)(c && c <= 34u ? 1u + 3u * (c - 1u) : 0u); }
+/* track tr's 16 values <-> 12 bytes (the codes 4 to 3 bytes, DECAY's 8 then TUNE's) */
+static void dp_pack(uint8_t *b, uint32_t tr)
+{
+    uint32_t i, w = 0;
+    for (i = 0; i < 16u; i++) {
+        w = w << 6 | dp_code(drum_pt[tr % NTRK][i >> 3][i & 7u]);
+        if ((i & 3u) == 3u) {
+            *b++ = (uint8_t)(w >> 16); *b++ = (uint8_t)(w >> 8); *b++ = (uint8_t)w;
+            w = 0;
+        }
+    }
+}
+static void dp_unpack(uint32_t tr, const uint8_t *b)   /* b 0: the defaults */
+{
+    uint32_t i, w = 0;
+    for (i = 0; i < 16u; i++) {
+        if (!(i & 3u)) {
+            w = b ? (uint32_t)b[0] << 16 | (uint32_t)b[1] << 8 | b[2] : 0u;
+            if (b) b += 3;
+        }
+        drum_pt[tr % NTRK][i >> 3][i & 7u] = dp_of_code((w >> (18u - 6u * (i & 3u))) & 63u);
+    }
+}
 
 /* 1..3 named as the kit they play: aliases, never shown or offered (EDITOR_PROTOCOL.md: retired values) */
 static const char *const N_DRUM_KIT[] = {"STD", "66", "10", "77", "80", "10", "66", "55", "77", "DEEP", "TIGHT", "PERC"};
@@ -129,7 +173,7 @@ static const char *drum_lane_name(const track_t *t, uint32_t l)
         return "CLAVE";
     return (kit & 4u) && l == DV_BELL ? "CYM" : N[l];
 }
-/* .. in two letters, the drum machine way (the grid's lane column) */
+/* .. in two letters, the drum machine way (the grid's lane column; 1.2.0: EDIT > PARTS, the matrix's DCYBD .. TUNCB) */
 static const char *drum_lane_abbr(const track_t *t, uint32_t l)
 {
     static const char *const N[NLANE] = {"BD", "SD", "CP", "CH", "OH", "TM", "RS", "CB"};
@@ -273,11 +317,15 @@ static void drum_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
         n = CTL;
     r = L->role;
     dv_default(&k, r);                                   /* the knobs move every lane from its design (64) */
-    k.decay = (uint8_t)clamp(k.decay + p[P_E3] - 64, 0, 127);
+    {                                                    /* (1.2.0: + the matrix's for this lane, mod.c) */
+        uint32_t pi = (uint32_t)(t - trk) % NPART, ln = (uint32_t)v->s[0] & 7u;
+        const uint8_t *dp = drum_pt[pi % NTRK][0];          /* (EDIT > PARTS: the sound's own) */
+        k.decay = (uint8_t)clamp(k.decay + p[P_E3] - 64 + drum_mdec[pi][ln] + dp_off(dp[ln]), 0, 127);
+        k.tune = (int16_t)(L->st * 16 + clamp(p[P_E1] - 64 + drum_mtun[pi][ln] + dp_off(dp[8u + ln]), -64, 63) * 3);   /* +-12 semitones */
+    }
     k.tone = (uint8_t)clamp(k.tone + p[P_E2] - 64, 0, 127);
     k.extra = (uint8_t)clamp(k.extra + p[P_E4] - 64, 0, 127);
     k.accent = (uint8_t)clamp(acc >> 9, 0, 127);         /* (Q16 -> 0..127) */
-    k.tune = (int16_t)(L->st * 16 + (p[P_E1] - 64) * 3);   /* +-12 semitones */
     if (((const uint32_t *)&k)[0] != ((const uint32_t *)&L->key)[0] ||
         ((const uint32_t *)&k)[1] != ((const uint32_t *)&L->key)[1]) {
         dv_setup(&L->c, &k);                             /* (a parameter moved) */
@@ -300,11 +348,17 @@ static void drum_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
     }
 }
 
-/* the GM drum map, the first C (key 7) is the kick (C2, 36) */
+/* the keys (OCT at the centre, 1.2.0): the eight sounds on the black keys 1..8 as EDIT > PARTS and the drum grid have
+ * them (F#3 BD, G#3 SD, A#3 CP, C#4 CH, D#4 OH, F#4 TM, G#4 RS, A#4 CB: DRUM_LANE_NOTE, each kit's own piece on its lane),
+ * the other keys the rest of the GM map from the bottom up (35 40 41 43 44 47 .. 55 57 .. 61: the second kick and snare,
+ * the toms, the pedal hat, the cymbals, the tambourine, the bongos). OCT -/+: the GM map in order, the first C the kick
+ * one octave down / up (C1 / C3 = 24 / 48 ..), as every key did before 1.2.0 */
+static const uint8_t DRUM_KEYS0[27] = {35, 36, 40, 38, 41, 39, 43, 44, 42, 47, 46, 48, 49, 45, 50, 37, 51, 56, 52, 53,
+                                       54, 55, 57, 58, 59, 60, 61};
 static int32_t drum_keys(const track_t *t, uint32_t k)
 {
-    (void)t;
-    return clamp(29 + 12 * song.octave[(uint32_t)(t - trk)] + (int32_t)k, 0, 127);
+    int32_t o = song.octave[(uint32_t)(t - trk) % NTRK];
+    return o || k >= 27u ? clamp(29 + 12 * o + (int32_t)k, 0, 127) : DRUM_KEYS0[k];
 }
 
 /* {KIT, TUNE, TONE, DECY, SNAP, ACC, KICK, DRV}; every kit suggests the BEAT pattern (GM notes) */

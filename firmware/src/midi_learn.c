@@ -14,11 +14,12 @@ static volatile uint8_t *const ml_io = ui.ml.io;         /* (midi_control.c ml_a
 
 static uint32_t ml_code(uint32_t id) { return id >= P_E0 ? ML_E0 + id - P_E0 : id + 1u; }
 static uint32_t ml_get(uint32_t i) { return ml_tab[2u * i] | (uint32_t)ml_tab[2u * i + 1u] << 8; }
-static void ml_put(uint32_t i, uint32_t e)       /* (the ISR reads the two bytes: never half of one) */
+static void ml_put(uint32_t i, uint32_t e, uint32_t hi)   /* (the ISR reads the two bytes and ml_hi: never half) */
 {
     fm1_irq_off();
     ml_tab[2u * i] = (uint8_t)e;
     ml_tab[2u * i + 1u] = (uint8_t)(e >> 8);
+    ml_hi = (uint16_t)((ml_hi & ~(1u << i)) | (hi & 1u) << i);
     fm1_irq_on();
 }
 /* the CC of parameter id on track k, + 1; 0 none */
@@ -26,7 +27,7 @@ static uint32_t ml_cc_of(uint32_t k, uint32_t id)
 {
     uint32_t i, e;
     for (i = 0; i < ML_N; i++)
-        if (((e = ml_get(i)) >> 9) == ml_code(id) && ((e >> 7) & 3u) == k)
+        if (((e = ml_get(i)) >> 9) == ml_code(id) && ML_TRK(e, i) == k)
             return (e & 127u) + 1u;
     return 0;
 }
@@ -45,8 +46,8 @@ static int ml_drop(uint32_t cc, uint32_t k, uint32_t id)
     for (i = 0; i < ML_N; i++) {
         if (!((e = ml_get(i)) >> 9))
             continue;
-        if ((e & 127u) == cc || ((e >> 9) == ml_code(id) && ((e >> 7) & 3u) == k)) {
-            ml_put(i, 0);
+        if ((e & 127u) == cc || ((e >> 9) == ml_code(id) && ML_TRK(e, i) == k)) {
+            ml_put(i, 0, 0);
             gone = 1;
         }
     }
@@ -61,7 +62,7 @@ static uint32_t ml_learn(uint32_t cc, uint32_t k, uint32_t id)
     (void)ml_drop(cc, k, id);
     for (i = 0; i < ML_N; i++)
         if (!(ml_get(i) >> 9)) {
-            ml_put(i, cc | k << 7 | ml_code(id) << 9);
+            ml_put(i, cc | (k & 3u) << 7 | ml_code(id) << 9, k >> 2);
             return 1;
         }
     return 0;
@@ -73,7 +74,7 @@ static int ml_clear_all(void)
     uint32_t i, n = 0;
     for (i = 0; i < ML_N; i++)
         if (ml_get(i)) {
-            ml_put(i, 0);
+            ml_put(i, 0, 0);
             n++;
         }
     if (n) {

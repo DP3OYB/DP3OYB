@@ -250,6 +250,11 @@ static void midi_cc_set(track_t *t, uint32_t id, uint32_t value)
  * (midi_learn.c) writes the entries with the interrupts off; ml_arm / ml_heard hand a CC heard while learning to it */
 #define ML_N 16u
 #define ML_E0 120u
+/* DP3OYB (6 tracks): an entry's 2 track bits hold T1..T4; bit i of ml_hi is entry i's third (T5 T6), kept in the
+ * settings record's spare bytes (settings_persist.c); 0 in every older setting = T1..T4 as stored. (Up to 1.1.9 a T5 /
+ * T6 entry spilled that bit into the parameter's code: the wrong track and parameter) */
+static volatile uint16_t ml_hi;
+#define ML_TRK(e, i) ((((e) >> 7) & 3u) | ((uint32_t)(ml_hi >> (i)) & 1u) << 2)
 typedef char ml_ids_fit[P_E0 < ML_E0 && P_COUNT - P_E0 == 8 ? 1 : -1];
 static uint8_t *const ml_tab;               /* favorites.factory[14] (midi_learn.c: a build without the UI, none) */
 static volatile uint8_t *const ml_io;       /* ui.ml.io (midi_learn.c; not globals here: the ISR's data keeps its layout) */
@@ -278,8 +283,9 @@ static int __attribute__((noinline)) midi_learned(uint32_t cc, uint32_t value)
     for (i = 0; i < ML_N; i++) {
         e = ml_tab[2u * i] | (uint32_t)ml_tab[2u * i + 1u] << 8;
         if ((e >> 9) && (e & 127u) == cc) {
-            if ((id = ml_id(e >> 9)) < P_COUNT)
-                midi_cc_set(&trk[(e >> 7) & 3u], id, value);
+            uint32_t k = ML_TRK(e, i);
+            if ((id = ml_id(e >> 9)) < P_COUNT && k < NTRK)
+                midi_cc_set(&trk[k], id, value);
             hit = 1;
         }
     }

@@ -230,6 +230,10 @@ static uint32_t mod_dst_icon(const track_t *t, int32_t d)
                                      ICON_CHORUS, ICON_DELAY, ICON_REVERB, ICON_RATE, ICON_VIBRATO};
     uint32_t id;
     d = clamp(d, 0, MD_N - 1);
+    if (MD_LANE(d))                                    /* (1.2.0: a drum sound's DECAY / TUNE) */
+        return ICON_DRUM;
+    if (d >= MD_MOD1)                                  /* (1.2.0: a slot's AMT) */
+        return ICON_MOD;
     if (d == MD_DEPTH)
         return ICON_LFO_WAVE;
     if (d == MD_RATE2)

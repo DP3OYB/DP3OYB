@@ -76,6 +76,11 @@ static up_rec_t *up_rec(uint32_t k) { return &up_bank[k / UP_PER_BANK].r[k % UP_
  * versions 1..3 (a 16-bit value in every pair) has none; giving it one (a rename) rewrites it as version 4 / 5 when its
  * values fit a byte (up_to_v4; not a version 1 PHYS sound, whose MODEL 2 means DUST) */
 #define UP_CAT_AT (UP_PMAX * 2u - 1u)
+/* 1.2.0: EDIT > PARTS' DECAY and TUNE of the sound's drum sounds (eng_drum.c dp_pack, 12 bytes) in the 12 before the
+ * category: past any np (P_COUNT < 128), 0 in every record before (the kit as designed), never read by firmware before;
+ * a version 4 / 5 record's only (no version bump) */
+#define UP_DP_AT (UP_CAT_AT - 12u)
+_Static_assert(UP_DP_AT >= 128u, "user preset record: PARTS' bytes past every np");
 #include "category.c"
 static uint32_t up_cat_of(const up_rec_t *r)
 {
@@ -410,6 +415,7 @@ static int up_store_cat(uint32_t k, const char *name, uint32_t cat)
         up_set_value(&r, i, motion_base_value(TSEL, i));
     up_pat_from(&r, TSEL->step);
     up_set_cat(&r, cat ? cat : track_cat(TSEL));
+    dp_pack(r.packed + UP_DP_AT, (uint32_t)(TSEL - trk));   /* (1.2.0: PARTS' DECAY / TUNE) */
     if (drum_track(TSEL)) {                             /* a DRUM track that strikes a lane: its grid */
         uint32_t any = 0;
         for (i = 0; i < 16u; i++)
@@ -481,6 +487,7 @@ static int up_load(uint32_t k)
         t->preset = 0;
         fm1_irq_on();
         upf_track_load(t, k);                           /* FM6: the preset's own patch (up_fm6.c) */
+        dp_unpack((uint32_t)(t - trk), r->ver >= 4u && r->np <= UP_DP_AT ? r->packed + UP_DP_AT : 0);   /* (1.2.0: PARTS') */
     }
     t->user = (uint8_t)(k + 1u);
     load_end(t);

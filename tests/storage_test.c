@@ -102,28 +102,32 @@ int main(void)
     nor[st_sector(OBJ_PROJECT0 + 2, 1) + 8] ^= 0x01;
     bad += check("both headers broken -> nothing", st_load(OBJ_PROJECT0 + 2, got, sizeof got) < 0);
     bad += check("data stays in the Felucca regions",
-                 st_sector(OBJ_SETTINGS, 1) + 4096 <= 0xFF000 && st_sector(OBJ_PROJECT0 + 3, 1) + 4096 <= 0xE0000 &&
+                 st_sector(OBJ_SETTINGS, 1) + 4096 <= 0xFF000 && st_sector(OBJ_PROJECT0, 0) == 0xE8000u &&   /* DP3OYB: 5 projects, */
+                     st_sector(OBJ_PROJECT0 + 4, 1) + 2u * 4096 == 0xFC000u &&                  /* 2 sectors a copy */
                      st_sector(OBJ_UPRESET0, 0) >= 0xDC000 && st_sector(OBJ_UPRESET0 + 1, 1) + 4096 <= 0xE0000);
     /* the user presets' FM6 patches (1.0.3) in the two sectors of the retired FM6 bank: 0x9F000 (after the projects)
      * and 0xFE000 (after the settings); the two objects share them, told apart by the commit record's type */
     bad += check("FM6 user preset patches (and the retired bank) in the sectors 0x9F000 / 0xFE000",
-                 OBJ_UPFM6 == OBJ_COUNT - 2 && OBJ_FM6BANK == OBJ_UPFM6 - 1 && st_sector(OBJ_UPFM6, 0) == 0x9F000u &&
-                     st_sector(OBJ_PROJECT0 + 3, 1) + 4096 == 0x9F000u && st_sector(OBJ_UPFM6, 1) == 0xFE000u &&
+                 OBJ_UPFM6 == OBJ_COUNT - 2 && OBJ_FM6BANK == OBJ_UPFM6 - 1 && st_sector(OBJ_UPFM6, 0) == 0x9F000u && st_sector(OBJ_UPFM6, 1) == 0xFE000u &&
                      st_sector(OBJ_FM6BANK, 0) == 0x9F000u && st_sector(OBJ_FM6BANK, 1) == 0xFE000u &&
                      st_sector(OBJ_SETTINGS, 1) + 4096 == 0xFE000u);
-    /* the autosave (1.2, project.c): its own pair 0xE5000 / 0xE6000, above the OTA staging, apart from every other
-     * object; a save there touches no other object */
+    /* the autosave (1.2, project.c; DP3OYB: a whole 6-track project, two sectors a copy, A 0x97000, B 0x99000, the
+     * area of Felucca's 4-track slots), apart from every other object; a save there touches nothing else */
     {
-        uint32_t o, c, ok = OBJ_AUTOSAVE == OBJ_COUNT - 1 && st_sector(OBJ_AUTOSAVE, 0) == 0xE5000u &&
-                               st_sector(OBJ_AUTOSAVE, 1) == 0xE6000u;
+        static uint8_t big[5760], back[5760];
+        uint32_t o, c, i, ok = OBJ_AUTOSAVE == OBJ_COUNT - 1 && st_sector(OBJ_AUTOSAVE, 0) == 0x97000u &&
+                                  st_sector(OBJ_AUTOSAVE, 1) == 0x99000u;
         static uint8_t snap[0x100000];
         for (o = 0; o < OBJ_AUTOSAVE; o++)
             for (c = 0; c < 2u; c++)
-                ok &= st_sector(o, c) + 4096u <= 0xE5000u || st_sector(o, c) >= 0xE7000u;
+                ok &= st_sector(o, c) + 4096u <= 0x97000u || st_sector(o, c) >= 0x9B000u;
+        for (i = 0; i < sizeof big; i++) big[i] = (uint8_t)(i * 13u + 1u);
         memcpy(snap, nor, sizeof nor);
-        ok &= st_save(OBJ_AUTOSAVE, a, sizeof a) == 0 && st_load(OBJ_AUTOSAVE, got, sizeof got) == (int)sizeof a &&
-              !memcmp(got, a, sizeof a) && !memcmp(snap, nor, 0xE5000u) && !memcmp(snap + 0xE7000u, nor + 0xE7000u, 0x19000u);
-        bad += check("the autosave in its own sectors 0xE5000 / 0xE6000, nothing else touched", ok);
+        ok &= st_save(OBJ_AUTOSAVE, big, sizeof big) == 0 && st_load(OBJ_AUTOSAVE, back, sizeof back) == (int)sizeof big &&
+              !memcmp(back, big, sizeof big) && !memcmp(snap, nor, 0x97000u) && !memcmp(snap + 0x9B000u, nor + 0x9B000u, 0x65000u);
+        ok &= st_save(OBJ_AUTOSAVE, big, sizeof big) == 0 && !memcmp(snap, nor, 0x97000u) &&   /* (B, then A again) */
+              !memcmp(snap + 0x9B000u, nor + 0x9B000u, 0x65000u);
+        bad += check("the autosave: a 5760-byte project in its own sectors 0x97000..0x9AFFF, nothing else touched", ok);
     }
     {
         static uint8_t bank[3472], back[3728], tab[3728];
@@ -200,7 +204,18 @@ int main(void)
         bad += check("wrapped object rejected", st_save(0xFFFFFFFFu, a, sizeof a) < 0 && io_calls == calls);
         memset(got, 'X', sizeof got);
         bad += check("small destination rejects whole object", st_load(OBJ_PROJECT0, got, sizeof got - 1u) < 0 && got[0] == 'X');
-        bad += check("oversized save rejected", st_save(OBJ_PROJECT0, a, ST_PAYLOAD_MAX + 1u) < 0);
+        bad += check("oversized save rejected (a project, the autosave: past what st_buf holds; others: one sector)",
+                     st_save(OBJ_PROJECT0, a, ST_DOUBLE_LEN_MAX + 1u) < 0 && st_save(OBJ_AUTOSAVE, a, ST_DOUBLE_LEN_MAX + 1u) < 0 &&
+                     st_save(OBJ_SETTINGS, a, ST_PAYLOAD_MAX + 1u) < 0);
+    }
+    {   /* a commit record claiming more than st_buf holds (up to two sectors) is not a copy: never read into st_buf */
+        st_hdr_t h;
+        uint32_t base = st_sector(OBJ_PROJECT0 + 1, 0);
+        memset(nor + base, 0xFF, 2u * 4096u);
+        h.magic = ST_MAGIC; h.type = (uint16_t)(OBJ_PROJECT0 + 1); h.slot = 0; h.seq = 9; h.len = ST_DOUBLE_LEN_MAX + 64u;
+        h.crc = 0; h.rsv[0] = h.rsv[1] = 0xFFFFFFFFu; h.hcrc = st_crc32(&h, sizeof h - 4u);
+        memcpy(nor + base, &h, sizeof h);
+        bad += check("a record longer than st_buf holds is refused, nothing read", st_head(OBJ_PROJECT0 + 1, 0, &h) < 0);
     }
     printf("%s\n", bad ? "STORAGE TEST FAILED" : "storage test passed");
     return bad != 0;

@@ -161,11 +161,11 @@ static int select_page(void)
     ok &= title_is("ENV");                              /* (round) */
     turn(EN_SELECT, -1);
     ok &= title_is("ENV DEST");
-    go_title("LFO"); frame();
+    go_title("1LFO"); frame();
     turn(EN_SELECT, 2);
-    ok &= title_is("LFO DEST");
+    ok &= title_is("2LFO");
     turn(EN_SELECT, -3);
-    ok &= title_is("MOD");                              /* (LFO LFO 2 LFO DEST MOD, round) */
+    ok &= title_is("TRIGS");                            /* (DP3OYB: 1LFO 1LFO AMT 2LFO MOD TRIGS, round) */
     ok &= song.g[G_BPM] == b0;
     bad += check("  PAGE: SELECT steps the family's pages, a detent each, round both ways; the tempo stays", ok);
 
@@ -173,15 +173,18 @@ static int select_page(void)
     turn(EN_SELECT, 1);
     ok = title_is("MIXER");
     turn(EN_SELECT, 1);
-    ok &= title_is("CLOCK");
+    ok &= title_is("TRACKS");                           /* (DP3OYB: HOME MIXER TRACKS) */
     turn(EN_SELECT, 1);
     ok &= ui.home;
     turn(EN_SELECT, -1);
+    ok &= title_is("TRACKS");
+    go_title("AUTOMATION"); frame();                    /* (CLOCK: SEQ's fourth) */
+    turn(EN_SELECT, 1);
     ok &= title_is("CLOCK");
     b0 = song.g[G_BPM];
     turn(EN_K1, 1);
     ok &= song.g[G_BPM] == b0 + 1;                      /* CLOCK's KNOB 1: the tempo */
-    bad += check("  PAGE: HOME -> MIXER -> CLOCK -> HOME (as HOME's taps), back too; CLOCK's KNOB 1 still the tempo", ok);
+    bad += check("  PAGE: HOME -> MIXER -> TRACKS -> HOME (as HOME's taps), back too; SEQ's CLOCK KNOB 1 still the tempo", ok);
 
     go_title("EDIT 1"); frame();
     for (i = 0; i < 12u && ok; i++) {                   /* EDIT's pages: only the ones the engine shows */
@@ -226,22 +229,22 @@ static int oct_press(void)
     ui_power_on();
     t = TSEL;
     go_title("ENV"); frame();
-    song.octave = 0;
+    { uint32_t k_; for (k_ = 0; k_ < NTRK; k_++) song.octave[k_] = (int8_t)(0); }
     btn_down(B_OCTDN); frame();
-    ok = song.octave == -1;                             /* (on the press) */
+    ok = song.octave[song.sel] == -1;                             /* (on the press) */
     btn_up(B_OCTDN); frame();
-    ok &= song.octave == -1;                            /* (nothing more when let go) */
+    ok &= song.octave[song.sel] == -1;                            /* (nothing more when let go) */
     press(B_OCTDN);
-    ok &= song.octave == -2;
+    ok &= song.octave[song.sel] == -2;
     press(B_OCTUP);
-    ok &= song.octave == -1;
+    ok &= song.octave[song.sel] == -1;
     btn_down(B_OCTDN); frame();
-    ok &= song.octave == -2;
+    ok &= song.octave[song.sel] == -2;
     btn_down(B_OCTUP); frame(); btn_up(B_OCTUP); btn_up(B_OCTDN); frame(); frame();
-    ok &= song.octave == 0;                             /* (both: 0) */
+    ok &= song.octave[song.sel] == 0;                             /* (both: 0) */
     for (v = 0; v < 5; v++) press(B_OCTDN);
-    ok &= song.octave == -3;                            /* (stops at -3) */
-    song.octave = 0;
+    ok &= song.octave[song.sel] == -3;                            /* (stops at -3) */
+    { uint32_t k_; for (k_ = 0; k_ < NTRK; k_++) song.octave[k_] = (int8_t)(0); }
     bad += check("OCT- (1.5.6, #205 taken out): the octave down on the press as in 1.5.1, OCT+ up, both 0, -3 the floor", ok);
 
     t->p[P_ATK] = 50;
@@ -249,8 +252,8 @@ static int oct_press(void)
     turn(EN_K1, 2);
     ok = t->p[P_ATK] == 52 && !str_eq(ui.msg, "ATK DEFAULT");
     btn_up(B_OCTDN); frame();
-    ok &= song.octave == -1;
-    song.octave = 0;
+    ok &= song.octave[song.sel] == -1;
+    { uint32_t k_; for (k_ = 0; k_ < NTRK; k_++) song.octave[k_] = (int8_t)(0); }
     go_title("EDIT 2");
     ok &= str_eq(help_page(), "[K1-4]SOUND[EDIT]HOLD: ENGINES");
     bad += check("  OCT- held + KNOB: an ordinary turn (no default), the octave as pressed; EDIT 2's hint as EDIT 1's", ok);
@@ -259,7 +262,7 @@ static int oct_press(void)
     ok = ui.menu != 0;
     mv = menu_get(ui.menu_sel);
     press(B_OCTDN);
-    ok &= ui.menu != 0 && song.octave == 0;             /* MENU: OCT- steps the setting back (as before), no octave */
+    ok &= ui.menu != 0 && song.octave[song.sel] == 0;             /* MENU: OCT- steps the setting back (as before), no octave */
     menu_put(ui.menu_sel, mv);                          /* (the setting as it was) */
     press(B_HOME);
     ok &= ui.menu == 0;
@@ -454,7 +457,7 @@ static int clean_init(void)
 }
 
 /* OCT- (on the press again in 1.5.6) next to 1.5.5's other OCT- / layer users: SEQ TOOLS' EUCLID (OCT- cancels, OCT+
- * applies, its knobs HITS STEPS ROT even with OCT- held) and FILL (GLO + E4) leave the octave alone; a plain OCT- after
+ * applies, its knobs HITS STEPS ROT even with OCT- held) and FILL (GLO + C#4) leave the octave alone; a plain OCT- after
  * them still lowers it. (MIDI LEARN's OCT- clear: tests/midi_control_test.c checks the octave stays) */
 static int oct_layers(void)
 {
@@ -462,35 +465,35 @@ static int oct_layers(void)
     uint32_t h;
     ui_power_on();
     go_page(GR_ROLL); frame();
-    song.octave = 0;
+    { uint32_t k_; for (k_ = 0; k_ < NTRK; k_++) song.octave[k_] = (int8_t)(0); }
     eu.steps = 0;
     btn_down(B_SEQ); frame();
-    key_down(white(7)); frame(); key_up(white(7)); frame();   /* F4: EUCLID */
+    key_down(white(5)); frame(); key_up(white(5)); frame();   /* D4: EUCLID (DP3OYB) */
     ok = eu.on;
     h = eu.hits;
     btn_down(B_OCTDN); frame();
     turn(EN_K1, 1);                                    /* (OCT- held: still EUCLID's HITS) */
     ok &= eu.hits == h + 1u;
     btn_up(B_OCTDN); frame();
-    ok &= !eu.on && str_eq(ui.msg, "EUCLID CANCELLED") && song.octave == 0;
-    key_down(white(7)); frame(); key_up(white(7)); frame();
+    ok &= !eu.on && str_eq(ui.msg, "EUCLID CANCELLED") && song.octave[song.sel] == 0;
+    key_down(white(5)); frame(); key_up(white(5)); frame();
     ok &= eu.on;
     btn_down(B_OCTUP); frame(); btn_up(B_OCTUP); frame();
-    ok &= !eu.on && str_eq(ui.msg, "EUCLID APPLIED") && song.octave == 0;
+    ok &= !eu.on && str_eq(ui.msg, "EUCLID APPLIED") && song.octave[song.sel] == 0;
     btn_up(B_SEQ); frames(400);
     bad += check("OCT- and EUCLID (#186): OCT- cancels, OCT+ applies, OCT- + KNOB 1 is HITS; no octave", ok);
 
     btn_down(B_GLO); frames(100);
-    key_down(key_at(0, 6)); frames(50);                /* E4: FILL while held */
+    key_down(key_at(1, 3)); frames(50);                /* C#4: FILL while held (1.2.0) */
     ok = seq_fill == 1u && ui.layer == LAYER_GLO;
-    key_up(key_at(0, 6)); frames(50);
+    key_up(key_at(1, 3)); frames(50);
     ok &= !seq_fill;
     btn_up(B_GLO); frames(400);
-    ok &= song.octave == 0;
+    ok &= song.octave[song.sel] == 0;
     press(B_OCTDN);
-    ok &= song.octave == -1;
-    song.octave = 0;
-    bad += check("  FILL (GLO + E4) as before, the octave untouched; a plain OCT- after it the octave down", ok);
+    ok &= song.octave[song.sel] == -1;
+    { uint32_t k_; for (k_ = 0; k_ < NTRK; k_++) song.octave[k_] = (int8_t)(0); }
+    bad += check("  FILL (GLO + C#4) as before, the octave untouched; a plain OCT- after it the octave down", ok);
     return bad;
 }
 

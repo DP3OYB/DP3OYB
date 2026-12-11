@@ -126,7 +126,7 @@ int main(void)
     bad += check("bank 0 never written -> empty", len < 0 && !up_used(0) && up_bank[0].magic == 0);
     bad += check("banks in 0xDC000..0xDFFFF", st_sector(OBJ_UPRESET0, 0) == 0xDC000u &&
                                                    st_sector(OBJ_UPRESET0 + 1, 1) == 0xDF000u &&
-                                                   st_sector(OBJ_PROJECT0 + 3, 1) + 4096u <= 0xA0000u);
+                                                   st_sector(OBJ_PROJECT0, 0) >= 0xE0000u);   /* (DP3OYB: projects at 0xE8000) */
     up_bank[1].rsize = 190;                                 /* another record layout */
     up_bank_check(1, (int)sizeof up_bank[1]);
     bad += check("bank with another record size -> empty", !up_used(17));
@@ -283,7 +283,7 @@ int main(void)
     up_params(&r, v, def);
     ok = P_SLCR == 45 && P_SLDEPTH + 1 == P_M1SRC && P_M4AMT + 1 == P_FM1_ATK && P_FM4_LEVEL + 1 == P_CHRD &&
          P_VOIC + 1 == P_LN0 && P_LN7 + 1 == P_LSYNC && P_SQNT + 1 == P_SPRD && P_SPRD + 1 == P_ITYPE &&
-         P_IMIX + 1 == P_FTYPE && P_ESYNC + 3 == P_ATAMT && P_ATAMT + 1 == P_E0 && P_E0 == 106 && P_COUNT == 114;
+         P_IMIX + 1 == P_FTYPE && P_ESYNC + 3 == P_ATAMT && P_ATAMT + 7 == P_E0 && P_E0 == 112 && P_COUNT == 120;   /* (DP3OYB: 6 after ATAMT) */
     for (i = 0; i < 45u; i++)
         ok &= v[i] == (int16_t)(2000 + i);
     for (i = P_SLCR; i < P_E0; i++)

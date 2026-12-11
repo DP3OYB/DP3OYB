@@ -355,6 +355,8 @@ typedef struct track {
     uint32_t esync_k[3];         /* ATK's step, DEC's and REL's coefficient (Q16) this block (voice.c esync_coef) */
     uint8_t spread_on;           /* SPREAD this block (fx.c mix_part, voice.c track_render) */
     uint8_t rsv_sz[9];           /* (sizeof(track_t) a multiple of 16) */
+#else
+    uint8_t rsv_nc[12];          /* (FELUCCA_CPU2=0: the same, without the second core's state) */
 #endif
     int16_t armp, aholdp;        /* P_AMODE / P_AHOLD as last seen by the ISR */
     /* engine switch (voice.c engine_block): the old engine's voices fade out, then it switches */
@@ -378,7 +380,8 @@ typedef struct {
     int16_t g[G_COUNT];
     uint8_t playing, seq_mode, step_mode;  /* step_mode: universal step entry (double-tap REC) */
     uint8_t grid;                /* 1: the keys are the DRUM grid (ui.c grid_on): only the lane keys play (seq.c);
-                                  * 2: NAME (ui_name.c): no key plays; 3: SONG, A..D are its (seq.c song_key) */
+                                  * 2: NAME (ui_name.c): no key plays; 3: SONG, A..D are its (seq.c song_key);
+                                  * 4: EDIT > PARTS (1.2.0, ui_parts.c): the lane keys play their lanes, the rest notes */
     uint8_t rec;                 /* live recording armed: bit per track */
     uint8_t sel;                 /* selected track 0..NTRK-1: keys, pages, editor */
     int8_t octave[NTRK];            /* per-track keyboard octave shift -3..+3 */

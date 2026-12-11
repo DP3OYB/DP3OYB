@@ -236,10 +236,10 @@ static int store_test(void)
     bad += check("a whole bank written over the editor (BEGIN, 32 WRITEs, END): rc 0, 32 voices, read back exactly", ok);
     ok = 1;
     for (k = 0; k < 0x100000u; k++)
-        if (nor[k] != snap[k] && !(k >= 0xE6000u && k < 0xE8000u))
+        if (nor[k] != snap[k] && !(k >= 0x99000u && k < 0x9A000u) && !(k >= 0xE7000u && k < 0xE8000u))
             ok = 0;
-    bad += check("  .. it wrote 0xE7000 (the bank) and 0xE6000 (the autosave's older copy, staged), nothing else", ok &&
-                 ((st_hdr_t *)(nor + 0xE7000u))->type == OBJ_FM6VB && ((st_hdr_t *)(nor + 0xE6000u))->type == OBJ_FM6VB);
+    bad += check("  .. it wrote 0xE7000 (the bank) and 0x99000 (the autosave's older copy B, staged), nothing else", ok &&
+                 ((st_hdr_t *)(nor + 0xE7000u))->type == OBJ_FM6VB && ((st_hdr_t *)(nor + 0x99000u))->type == OBJ_FM6VB);
     ok = 1;
     for (k = 0xE7F00u; k < 0xE8000u; k++)
         ok &= nor[k] == 0xFFu;
@@ -308,7 +308,7 @@ static int store_test(void)
                      !memcmp(got, as_data, sizeof as_data));
     /* the next bank: staged in the autosave's older copy again (A now), the new autosave (B) kept */
     ok = send_bank(&b, 0) == 0 && rep[1] == 3 && bank_is(&b) && st_load(OBJ_AUTOSAVE, got, sizeof got) == (int)sizeof as_data &&
-         !memcmp(got, as_data, sizeof as_data) && ((st_hdr_t *)(nor + 0xE5000u))->type == OBJ_FM6VB;
+         !memcmp(got, as_data, sizeof as_data) && ((st_hdr_t *)(nor + 0x97000u))->type == OBJ_FM6VB;
     bad += check("a second bank (3 voices): staged in the other copy, the autosave kept, read back exactly", ok);
     /* an empty bank: BEGIN, END (the CRC of nothing) */
     {
@@ -332,7 +332,7 @@ static int store_test(void)
 static int cut_test(void)
 {
     int bad = 0;
-    static uint8_t pre[0x3000];
+    static uint8_t pre[0x4000], pre_b[0x1000];          /* (the autosave's A / B 0x97000..0x9AFFF, the bank 0xE7000) */
     static bank_t a, b;
     uint8_t as_data[600], got[600];
     uint32_t n, old = 0, new = 0, other = 0, total, e, eold = 0, enew = 0;
@@ -342,12 +342,13 @@ static int cut_test(void)
     make_bank(&a, 'A', 0x0000FFFFu, "OLD");
     make_bank(&b, 'B', 0xFFFFFFFFu, "NEW");
     send_bank(&a, 0);
-    memcpy(pre, nor + 0xE5000u, sizeof pre);              /* (only these three sectors are ever written here) */
+    memcpy(pre, nor + 0x97000u, sizeof pre);              /* (only these sectors are ever written here) */
+    memcpy(pre_b, nor + 0xE7000u, sizeof pre_b);
     progs = 0;
     send_bank(&b, 0);
     total = progs;
     for (n = 0; n < total; n++) {
-        memcpy(nor + 0xE5000u, pre, sizeof pre);
+        memcpy(nor + 0x97000u, pre, sizeof pre); memcpy(nor + 0xE7000u, pre_b, sizeof pre_b);
         memset(&fvb_tx, 0, sizeof fvb_tx);
         fvb_boot();
         dead = 0;
@@ -366,7 +367,7 @@ static int cut_test(void)
             other++;
     }
     for (e = 0; e < 2u; e++) {                            /* BEGIN's erase, the copy's erase */
-        memcpy(nor + 0xE5000u, pre, sizeof pre);
+        memcpy(nor + 0x97000u, pre, sizeof pre); memcpy(nor + 0xE7000u, pre_b, sizeof pre_b);
         memset(&fvb_tx, 0, sizeof fvb_tx);
         fvb_boot();
         dead = 0;

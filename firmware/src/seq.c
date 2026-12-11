@@ -169,7 +169,10 @@ static uint32_t kb_pitch(const track_t *t, uint32_t k, int32_t oct)
 
 static uint32_t kb_map(const track_t *t, uint32_t k)
 {
-    int32_t n = kb_engine(t, k);
+    int32_t n;
+    if ((song.grid == 1u || song.grid == 4u) && t == &trk[song.sel % NTRK] && grid_key_note(k) != KB_SILENT)
+        return grid_key_note(k);                    /* (the grid, PARTS: a lane key its lane at any OCT; recorded so) */
+    n = kb_engine(t, k);
     return n >= 0 ? (uint32_t)n : kb_pitch(t, k, song.octave[trk_index(t)]);
 }
 
@@ -868,6 +871,8 @@ static void keyboard_block(void)
                 kb_note[k] = KB_SILENT;
             else if (song.grid == 1u)             /* the DRUM grid: a lane key plays its lane, the rest are the UI's */
                 kb_note[k] = grid_key_note(k);
+            else if (song.grid == 4u && grid_key_note(k) != KB_SILENT)   /* PARTS (1.2.0): a lane key its lane */
+                kb_note[k] = grid_key_note(k);
             else
                 kb_note[k] = (uint8_t)kb_map(&trk[kb_trk[k]], k);
             if (kb_note[k] == KB_SILENT)
@@ -1085,6 +1090,8 @@ static __attribute__((noinline)) void seq_step(track_t *t, const step_t *s, uint
     }
     for (i = 0; i < s->n && i < 4u; i++) {
         uint32_t x = s->note[i];
+        if (drum_track(t) && ((drum_mute[trk_index(t) % NPART] >> drum_lane(x)) & 1u))
+            continue;                               /* (1.2.0: a note on a muted lane, as its hits: none) */
         if (qseq) {                                 /* QNT SEQ: onto the scale now; two notes snapping */
             x = (uint32_t)clamp(scale_snap(t, (int32_t)x + qtrn), 0, 127);   /* together play once */
             for (j = 0; j < m && nn[j] != x; j++)

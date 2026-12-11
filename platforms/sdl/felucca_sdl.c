@@ -280,7 +280,10 @@ static int sdl_project_check(void)
     d = plg[k].d;
     fh_test_engine(n0, 0);
     trk[0].eng_req = (uint8_t)n0;
-    bad |= project_save_as(0, "PLUGIN") != 0;
+    if (project_save_as(0, "PLUGIN") != 0) {
+        printf("project: the first save failed\n");
+        bad = 1;
+    }
     plg_remove(n0);                                    /* another device: the plugin as number n0 + 5 */
     plg_reg_id = 0, plg_reg_no = 0;
     plg_add(d, n0 + 5u);
@@ -293,8 +296,14 @@ static int sdl_project_check(void)
     project_load(0);
     e = trk[0].eng_req;
     printf("project: where it is not: T1 %u %s, the id kept %08x\n", e, ENGINES[e]->name, (unsigned)plg_track_id[0]);
-    bad |= e != ENGI_UNKNOWN || plg_track_id[0] != id;
-    bad |= project_save_as(1, "AGAIN") != 0;
+    if (e != ENGI_UNKNOWN || plg_track_id[0] != id) {
+        printf("project: where it is not: want engine %u and id %08x\n", (unsigned)ENGI_UNKNOWN, (unsigned)id);
+        bad = 1;
+    }
+    if (project_save_as(1, "AGAIN") != 0) {
+        printf("project: the second save failed\n");
+        bad = 1;
+    }
     plg_add(d, n0 + 7u);                               /* installed there later: the project saved there plays it */
     project_load(1);
     e = trk[0].eng_req;

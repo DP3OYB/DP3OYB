@@ -7,8 +7,15 @@
  * Id 8 (the FM6 patch bank of 1.0..1.0.2) is listed empty since 1.0.3; a PUT of it from an older archive moves its
  * patches into the user presets restored before it (ids 6, 7), as the first boot after the update does (up_fm6.c).
  * Id 9 is the user presets' FM6 patches (up_fm6.c), appended in 1.0.3.
+ * DP3OYB: the project slots A..D are ids 2..5 and E (the fifth slot) id 10, appended. RAM caches only two slots
+ * (project.c proj_slot), so a slot's object is its current copy in the flash, read 256 bytes at a time; a save of the
+ * slot after the LIST makes its GET stale (5), as the runtime copy is after a save.
  */
-static const uint8_t ED_BK_IDS[13] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 32, 33, 34};
+static const uint8_t ED_BK_IDS[14] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 32, 33, 34};
+static int ed_bk_pslot(uint32_t id) { return id >= 2u && id <= 5u ? (int)(id - 2u) : id == 10u ? 4 : -1; }
+enum { ED_BK_P_NONE, ED_BK_P_FLASH, ED_BK_P_RAM };
+static uint8_t ed_bk_pkind[CHAIN_SILENT], ed_bk_pcopy[CHAIN_SILENT];   /* at the LIST: where slot k's object is */
+static uint32_t ed_bk_pseq[CHAIN_SILENT], ed_bk_plen[CHAIN_SILENT];
 #define ED_BK_N ((uint32_t)sizeof ED_BK_IDS)
 #define ED_BK_MAX ((uint32_t)sizeof proj_wire_u.raw)
 #define ED_BK_RAW (proj_wire_u.raw)  /* reuse the existing serialized main-loop scratch */
@@ -36,10 +43,6 @@ static const uint8_t *ed_bk_object(uint32_t id, uint32_t *len)
     *len = 0;
     if (id == 0u) { *len = sizeof(project_store_t); return ED_BK_RAW; }
     if (id == 1u) { *len = sizeof ed_bk_settings; return (const uint8_t *)&ed_bk_settings; }
-    if (id >= 2u && id <= 5u) {
-        if (project_used(id - 2u)) *len = sizeof proj_slot[0];
-        return (const uint8_t *)&proj_slot[(id - 2u) & 1u];
-    }
     if (id == 6u || id == 7u) {
         if (up_bank[id - 6u].magic == UP_BANK_MAGIC) *len = sizeof up_bank[0];
         return (const uint8_t *)&up_bank[id - 6u];
@@ -57,6 +60,35 @@ static const uint8_t *ed_bk_object(uint32_t id, uint32_t *len)
             *len = SMP_USER_DATA + h->data_len;
         return smp_user_xip(k);
     }
+    return 0;
+}
+/* LIST: project slot k's object, its length and CRC (the commit record's: the same CRC-32); 0 / 0 when empty */
+static void ed_bk_plist(uint32_t k, uint32_t *len, uint32_t *crc)
+{
+    st_hdr_t h;
+    int c;
+    *len = *crc = 0;
+    ed_bk_pkind[k] = ED_BK_P_NONE;
+    if (flash_ok) {
+        if ((c = st_current(OBJ_PROJECT0 + k, &h)) < 0) return;
+        ed_bk_pkind[k] = ED_BK_P_FLASH; ed_bk_pcopy[k] = (uint8_t)c; ed_bk_pseq[k] = h.seq;
+        *len = ed_bk_plen[k] = h.len; *crc = h.crc;
+    } else if (proj_slot_id[PJC(k)] == k &&           /* (no flash: the RAM copy, while it is this slot's) */
+               proj_import(&proj_scratch, &proj_slot[PJC(k)], sizeof(project_store_t))) {
+        ed_bk_pkind[k] = ED_BK_P_RAM;
+        *len = ed_bk_plen[k] = sizeof proj_slot[0]; *crc = st_crc32(&proj_slot[PJC(k)], *len);
+    }
+}
+/* GET: count bytes at off of slot k's object into ed_smp_buf; 5: saved (or its cache entry reused) since the LIST */
+static uint32_t ed_bk_pget(uint32_t k, uint32_t off, uint32_t count)
+{
+    st_hdr_t h;
+    if (ed_bk_pkind[k] == ED_BK_P_FLASH) {
+        if (st_head(OBJ_PROJECT0 + k, ed_bk_pcopy[k], &h) || h.seq != ed_bk_pseq[k]) return 5;
+        return st_read(st_sector(OBJ_PROJECT0 + k, ed_bk_pcopy[k]) + ST_PAYLOAD_OFF + off, ed_smp_buf, count) ? 3u : 0u;
+    }
+    if (proj_slot_id[PJC(k)] != k) return 5;
+    memcpy(ed_smp_buf, (const uint8_t *)&proj_slot[PJC(k)] + off, count);
     return 0;
 }
 static uint32_t ed_bk_capture(void)
@@ -93,7 +125,7 @@ static uint32_t ed_bk_commit(void)
     uint8_t *raw = ED_BK_RAW;
     uint32_t obj;
     if (ed_bk_pos != ed_bk_len || st_crc32(raw, ed_bk_len) != ed_bk_crc) return 2;
-    if (ed_bk_id == 0u || (ed_bk_id >= 2u && ed_bk_id <= 5u)) {
+    if (ed_bk_id == 0u || ed_bk_pslot(ed_bk_id) >= 0) {
         if (ed_bk_len && !proj_import(&proj_scratch, raw, (int)ed_bk_len)) return 2;
         if (ed_bk_len) {                            /* an older format becomes FUN10 inside its ranges */
             proj_bound(&proj_scratch);
@@ -104,7 +136,7 @@ static uint32_t ed_bk_commit(void)
             if (!ed_bk_len) return 2;
             return project_restore_runtime(&proj_scratch) ? 2u : 0u;
         }
-        obj = OBJ_PROJECT0 + ed_bk_id - 2u;
+        obj = OBJ_PROJECT0 + (uint32_t)ed_bk_pslot(ed_bk_id);
     } else if (ed_bk_id == 1u) {
         const persist_t *p = (const persist_t *)raw;
         if (ed_bk_len != sizeof *p || p->magic != PERSIST_MAGIC || !palette_stored_ok(p->palette) ||
@@ -134,11 +166,14 @@ static uint32_t ed_bk_commit(void)
 #else
     (void)obj;
 #endif
-    if (ed_bk_id >= 2u && ed_bk_id <= 5u) {
-        memset(&proj_slot[(ed_bk_id - 2u) & 1u], 0, sizeof proj_slot[0]);
-        if (proj_cur == ed_bk_id - 2u)
+    if (ed_bk_pslot(ed_bk_id) >= 0) {
+        uint32_t k = (uint32_t)ed_bk_pslot(ed_bk_id);
+        if (proj_slot_id[PJC(k)] == k) {                 /* (the cache entry, only while it holds this slot) */
+            memset(&proj_slot[PJC(k)], 0, sizeof proj_slot[0]);
+            if (ed_bk_len) memcpy(&proj_slot[PJC(k)], raw, ed_bk_len);
+        }
+        if (proj_cur == k)
             proj_cur = PROJ_NO_SLOT;                     /* (another project there now: the music keeps its name) */
-        if (ed_bk_len) memcpy(&proj_slot[(ed_bk_id - 2u) & 1u], raw, ed_bk_len);
     } else if (ed_bk_id == 1u) {
         memcpy(&ed_bk_settings, raw, sizeof ed_bk_settings);
         settings_import(&ed_bk_settings, sizeof ed_bk_settings);
@@ -163,13 +198,13 @@ static int proj_store_len(uint32_t len)
 static uint32_t ed_bk_write(const uint8_t *a, uint32_t n)
 {
     /* the arguments first: a malformed request never stops the transport */
-    if (n < 2u || a[0] > 3u || a[1] > 9u) return 1;
+    if (n < 2u || a[0] > 3u || a[1] > 10u) return 1;
     if (a[0] == 0u) {
         if (n != 12u || a[6] > 15u || a[11] > 15u) return 1;
         uint32_t len = ed_bk_r32(a + 2);
         if (len > ED_BK_MAX || (a[1] == 0u && !proj_store_len(len)) ||
             (a[1] == 1u && len != sizeof(persist_t)) ||
-            (a[1] >= 2u && a[1] <= 5u && len && !proj_store_len(len)) ||
+            (ed_bk_pslot(a[1]) >= 0 && len && !proj_store_len(len)) ||
             ((a[1] == 6u || a[1] == 7u) && len && len != sizeof(up_bank_t)) ||
             (a[1] == 8u && len && len != sizeof(fm6_bank_t)) || (a[1] == 9u && len && len != sizeof(upf_t))) return 1;
         if (ed_flash_stop()) return 3;
@@ -202,9 +237,15 @@ static int ed_backup_handle(uint32_t cmd, const uint8_t *a, uint32_t n)
         uint32_t rc = n ? 1u : ed_bk_capture();
         ed_b(1); ed_b(rc); ed_b(rc ? 0u : ED_BK_N);
         if (!rc) for (uint32_t i = 0; i < ED_BK_N; i++) {
-            uint32_t len;
-            const uint8_t *p = ed_bk_object(ED_BK_IDS[i], &len);
-            ed_b(ED_BK_IDS[i]); ed_bk_u32(len); ed_bk_u32(st_crc32(p, len));
+            uint32_t len, crc;
+            int k = ed_bk_pslot(ED_BK_IDS[i]);
+            if (k >= 0)
+                ed_bk_plist((uint32_t)k, &len, &crc);
+            else {
+                const uint8_t *p = ed_bk_object(ED_BK_IDS[i], &len);
+                crc = st_crc32(p, len);
+            }
+            ed_b(ED_BK_IDS[i]); ed_bk_u32(len); ed_bk_u32(crc);
             fm1_wdt_feed();
         }
         return 1;
@@ -212,11 +253,16 @@ static int ed_backup_handle(uint32_t cmd, const uint8_t *a, uint32_t n)
     if (cmd == ED_BACKUP_GET) {
         uint32_t len = 0, off = n >= 6u ? ed_bk_r32(a + 1) : 0u;
         uint32_t count = n == 8u ? (uint32_t)a[6] | (uint32_t)a[7] << 7 : 0u;
-        const uint8_t *p = n ? ed_bk_object(a[0], &len) : 0;
-        uint32_t rc = (!ed_bk_valid || ed_bk_usb != usb.resets || (n && !a[0] && ed_bk_gen != proj_wire_gen)) ? 5u : transport_busy() ? 3u :
+        int k = n ? ed_bk_pslot(a[0]) : -1;            /* a project slot: from the flash (ed_bk_pget) */
+        const uint8_t *p = !n ? 0 : k < 0 ? ed_bk_object(a[0], &len) : ed_smp_buf;
+        uint32_t rc;
+        if (k >= 0 && ed_bk_pkind[k] != ED_BK_P_NONE) len = ed_bk_plen[k];
+        rc = (!ed_bk_valid || ed_bk_usb != usb.resets || (n && !a[0] && ed_bk_gen != proj_wire_gen)) ? 5u : transport_busy() ? 3u :
             n != 8u || a[5] > 15u || !p || !count || count > 256u || off > len || count > len - off ? 1u : 0u;
+        if (!rc && k >= 0)
+            rc = ed_bk_pget((uint32_t)k, off, count);  /* (the bytes read into ed_smp_buf[0 .. count)) */
         ed_b(n ? a[0] : 127u); ed_b(rc); ed_bk_u32(off); ed_b(rc ? 0u : count & 127u); ed_b(rc ? 0u : count >> 7);
-        if (!rc) ed_bk_pack(p + off, count);
+        if (!rc) ed_bk_pack(k >= 0 ? ed_smp_buf : p + off, count);
         return 1;
     }
     if (cmd == ED_BACKUP_PUT) {

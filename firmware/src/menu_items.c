@@ -126,7 +126,8 @@ static const menu_flag_t MENU_FLAGS[] = {
     {MI_MFOLLOW, PREF_MIDI_FOLLOW, {"OFF", "ON"}},     /* 1.5.5, #208: ON, MIDI IN notes select their track (ui_input.c) */
     {MI_SCRWAKE, PREF_WAKE_PANEL, {"+MIDI", "PANEL"}}, /* 1.5.5: PANEL, only the panel wakes SCREEN OFF (ui.c scr_input) */
 #if FELUCCA_CPU2
-    {MI_CPU2, PREF_CPU2_ON, {"OFF", "ON (BETA)"}},     /* 1.6.1: ON, the second core (main.c, from the next power-on) */
+    {MI_CPU2, PREF_CPU2_OFF, {"OFF", "ON (BETA)"}},    /* 1.6.1: ON, the second core (main.c, from the next power-on);
+                                                        * 1.2.0: ON the default, the bit stored inverted */
 #endif
 };
 /* SPEAKER EQ (settings.lowcut, fx.c fx_lowcut): an EQ on the master for the small speaker, not a speaker switch
@@ -197,7 +198,8 @@ static uint32_t menu_get(uint32_t row)
     const menu_flag_t *f = menu_flag(row);
     uint32_t i = 0;
     if (f)
-        return ((ui_prefs | (uint32_t)ui_rec_prefs << 8 | (uint32_t)ui_prefs2 << 16) & f->bit) != 0;
+        return (((ui_prefs | (uint32_t)ui_rec_prefs << 8 | (uint32_t)ui_prefs2 << 16) & f->bit) != 0) ^
+               (f->bit == PREF_CPU2_OFF);                /* (1.2.0: 2ND CORE's bit is OFF) */
     switch (row) {
     case MI_COLOR: return palette_cur();
     case MI_STYLE: return ui_style == ST_LINE;
@@ -205,7 +207,7 @@ static uint32_t menu_get(uint32_t row)
     case MI_HOLD: return settings_hold % 4u;
     case MI_SCROFF: return scr_get();
     case MI_ANIM: return ui_prefs & PREF_ANIM_OFF ? 1u : (ui_idle & 1u) ? 2u : 0u;
-    case MI_HOME: return ui_home_view < HV_COUNT ? ui_home_view : HV_SCOPE;
+    case MI_HOME: return ui_home_view < HV_COUNT ? ui_home_view : HV_TRACKS;   /* (unknown: TRACKS, as HOME draws it) */
     case MI_SELECT: return sel_mode();
     case MI_CLICK: case MI_CLKLVL: case MI_COUNTIN: return rp_get(row - MI_CLICK);
     case MI_TUNE: return (uint32_t)(clamp(song.g[G_TUNE], TUNE_MIN, TUNE_MIN + (int32_t)TUNE_N - 1) - TUNE_MIN);
@@ -263,6 +265,8 @@ static void menu_put(uint32_t row, uint32_t v)
 {
     const menu_flag_t *f = menu_flag(row);
     if (f) {
+        if (f->bit == PREF_CPU2_OFF)
+            v = !v;                                    /* (1.2.0: 2ND CORE's bit is OFF, 0 = ON the default) */
         if (f->bit & PREF_X)
             ui_prefs2 = (uint8_t)(v ? ui_prefs2 | f->bit >> 16 : ui_prefs2 & ~(f->bit >> 16));
         else if (f->bit & PREF_REC)
@@ -274,7 +278,7 @@ static void menu_put(uint32_t row, uint32_t v)
 #if FELUCCA_CPU2
         if (row == MI_CPU2)                            /* (the second core starts at power-on only, main.c; and
                                                         * once running it stays until the next one) */
-            ui_message(v ? "2ND CORE ON: RESTART" : "2ND CORE OFF: RESTART");
+            ui_message(!v ? "2ND CORE ON: RESTART" : "2ND CORE OFF: RESTART");
 #endif
         return;
     }

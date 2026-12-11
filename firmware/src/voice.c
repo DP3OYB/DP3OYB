@@ -76,14 +76,19 @@ static __attribute__((noinline)) uint32_t lfo2_sync_inc(const track_t *t)
 }
 
 #if FELUCCA_CPU2
-/* the LFO's block, in two: its phase on the part's own core, in track_render (at the RATE the matrix may have moved,
- * mod.c), and the rest after the parts (fx.c mix_block, part by part as before: lfo_rand's shared generator is drawn
- * in the same order on one core or two). Nothing reads the LFO between the two */
+/* the LFO's block, in two: its phase and its FADE on the part's own core, in track_render (at the RATE and FADE the
+ * matrix may have moved, mod.c: it puts them back after the part, 1.2.0: the FADE was read after that, so 1FADE did
+ * nothing on two cores), and the rest after the parts (fx.c mix_block, part by part as before: lfo_rand's shared
+ * generator is drawn in the same order on one core or two). Nothing reads the LFO between the two */
 static void track_lfo_adv(track_t *t)
 {
     uint32_t old = t->lfo_ph;
     t->lfo_ph += t->p[P_LSYNC] ? lfo_sync_inc(t) : LFO_INC[t->p[P_LRATE] & 127];
     t->lfo_wrap = t->lfo_ph < old;
+    if (t->lfo_fade < 32767) {
+        int32_t step = (int32_t)(ENV_LIN[t->p[P_LFADE] & 127] >> 9);
+        t->lfo_fade = t->p[P_LFADE] ? clamp(t->lfo_fade + (step ? step : 1), 0, 32767) : 32767;
+    }
 }
 static void track_lfo_end(track_t *t)
 {
@@ -95,10 +100,6 @@ static void track_lfo_end(track_t *t)
     t->lfo_val = lfo_wave(t, t->lfo_ph);
     if (t->p[P_LPOL])                                   /* UNI: 0..+1 (the depths reach as far, one way only) */
         t->lfo_val = (t->lfo_val + 32768) >> 1;
-    if (t->lfo_fade < 32767) {
-        int32_t step = (int32_t)(ENV_LIN[t->p[P_LFADE] & 127] >> 9);
-        t->lfo_fade = t->p[P_LFADE] ? clamp(t->lfo_fade + (step ? step : 1), 0, 32767) : 32767;
-    }
 }
 static void track_lfo_tick(track_t *t)                  /* (both at once: the tests) */
 {
@@ -510,7 +511,9 @@ static void trk_note_off(track_t *t, uint32_t note)
     for (i = 0; i < NVOICE; i++)                        /* a fallback above already has its new pitch */
         if (t->v[i].note == note && t->v[i].gate) {
             t->v[i].gate = 0;
-            t->v[i].stage = 3;
+            if (!(t->engine == ENGI_DRUM && t->v[i].stage == 1u))   /* a drum's key-off in its attack: the release */
+                t->v[i].stage = 3;                      /* once the attack is through (env_tick), so a zero-length
+                                                         * note (MIDI drums) still sounds its hit */
         }
 }
 
@@ -634,7 +637,7 @@ static int32_t env_tick(track_t *t, voice_t *v)
         v->env += (int32_t)T_ESYNC(t)[0];                  /* ATK's step (esync_coef: the table's, or ENV SYNC's) */
         if (v->env >= (1 << 24)) {
             v->env = 1 << 24;
-            v->stage = 2;
+            v->stage = v->gate ? 2u : 3u;               /* (let go during it: a drum's deferred release) */
         }
         break;
     case 2:
@@ -746,6 +749,8 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
         }
 #if FELUCCA_CPU2
     track_lfo_adv(t);                                   /* (the rest of its block after the parts: fx.c mix_block) */
+    track_lfo2_tick(t);                                 /* (1.2.0: here, at the 2RATE the matrix may have moved; it
+                                                         * ran after the parts, at the stored one) */
 #else
     track_lfo_tick(t);
     track_lfo2_tick(t);

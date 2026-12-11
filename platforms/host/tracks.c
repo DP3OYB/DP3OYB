@@ -17,6 +17,9 @@ static void host_tracks_init(void)                /* as felucca_init: defaults, 
             trk[k].step[i].time = ST_REST;
     }
     song.master_q12 = 4096;
+    for (k = 0; k < NTRK; k++)                    /* MIXER > FX% (DP3OYB, core.h trk_fx_pct; power-on 40 %) at 100 %: the
+                                                   * effects and the sends as before it, the renders (goldens) as before */
+        trk_fx_pct[k] = 127;
 }
 
 /* the factory preset as ui.c apply_preset_to sets it (sound, sends; not the steps, not the track's own:

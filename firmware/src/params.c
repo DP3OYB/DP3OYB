@@ -72,7 +72,12 @@ static const char *const N_IRATE[] = {"689", "919", "1.1k", "1.4k", "1.8k", "2.2
 static const char *const N_MSRC[] = {"OFF", "1LFO", "ENV", "VEL", "KEY", "RAND", "MODW", "AT", "EXPR", "S&H", "SLEW", "2LFO"};
 static const char *const N_MDST[] = {"OFF", "PITCH", "CUT", "SHP", "AMP", "PAN", "DIST", "CHO", "DLY", "REV", "1RATE",
                                      "VIB", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "1AMT", "VEL", "TIME",
-                                     "ATK", "DEC", "SUS", "REL", "2RATE", "1FADE"};
+                                     "ATK", "DEC", "SUS", "REL", "2RATE", "1FADE", "MOD1", "MOD2", "MOD3", "MOD4",
+                                     "DCYBD", "DCYSD", "DCYCP", "DCYCH", "DCYOH", "DCYTM", "DCYRS", "DCYCB",
+                                     "TUNBD", "TUNSD", "TUNCP", "TUNCH", "TUNOH", "TUNTM", "TUNRS", "TUNCB"};
+/* (1.2.0: MOD1..MOD4, the matrix slots' AMT; then a DRUM track's sounds' DECAY and TUNE, one each, named as the
+ * grid and EDIT > PARTS name them after DCY / TUN, mod.c mod_dst_name the kit's swaps (CONGA CG, CLAVE CL, CYM CY); on any other engine never offered: enum_skip) */
+#define MDST_LANE0 33                    /* (mod.c MD_LDEC1: the first of them) */
 /* 1.8: AFTERTOUCH SENS, the keys' pressure (keytouch.c): OFF (the keys send none; the routing still takes MIDI's), 1 the
  * firmest lean for full pressure .. 10 the lightest */
 static const char *const N_ATSNS[] = {"OFF", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"};
@@ -292,7 +297,9 @@ static int32_t param_fit(const param_desc_t *d, int32_t v)
 /* v is a value a knob passes over: an alias, or one of FM6's bank slots without a voice */
 static int enum_skip(const param_desc_t *d, int32_t v)
 {
-    return enum_orig(d, v) != v || (d->names == N_FM6_PATCH && !fm6_slot_ok(v));
+    return enum_orig(d, v) != v || (d->names == N_FM6_PATCH && !fm6_slot_ok(v)) ||
+           (d->names == N_MDST && v >= MDST_LANE0 && TSEL->eng_req % NENGINES != ENGI_DRUM);   /* (1.2.0: the drum
+                                                         * sounds' DECAY / TUNE, a DRUM track's only) */
 }
 /* a knob moved an F_ENUM from `from` to v: past any value it skips in that direction; with none left to the end, the
  * last one it does not skip on the way from `from` (else `from`) */
@@ -313,9 +320,20 @@ static const uint8_t DIV_ORDER[10] = {9, 8, 7, 6, 0, 1, 4, 2, 5, 3};   /* 4BAR 2
 static const uint8_t SLDIV_ORDER[6] = {0, 3, 1, 4, 2, 5};              /* 1/8 8T 1/16 16T 1/32 32T */
 static const uint8_t DTIME_ORDER[13] = {9, 8, 7, 6, 12, 0, 10, 1, 11, 4, 2, 5, 3};   /* 4BAR 2BAR 1/1 1/2 1/4D 1/4 1/8D
                                                                                       * 1/8 1/16D 8T 1/16 16T 1/32 */
+/* 1.2.0: the matrix's sources and destinations A to Z (OFF first; E1..E8 by those names, whatever the engine calls
+ * them; figures before letters, so 1LFO 2LFO lead) */
+static const uint8_t MSRC_ORDER[12] = {0, 1, 11, 7, 2, 8, 4, 6, 5, 9, 10, 3};   /* OFF 1LFO 2LFO AT ENV EXPR KEY MODW RAND
+                                                                               * S&H SLEW VEL */
+static const uint8_t MDST_ORDER[49] = {0, 20, 28, 10, 27, 4, 23, 7, 2, 33, 40, 36, 35, 37, 39, 34, 38, 24, 6, 8, 12, 13,
+                                       14, 15, 16, 17, 18, 19, 29, 30, 31, 32, 5, 1, 26, 9, 3, 25, 22, 41, 48, 44, 43,
+                                       45, 47, 42, 46, 21, 11};   /* OFF 1AMT 1FADE 1RATE 2RATE AMP ATK CHO CUT DCYBD
+                                       * DCYCB DCYCH DCYCP DCYOH DCYRS DCYSD DCYTM DEC DIST DLY E1..E8 MOD1..MOD4 PAN PITCH
+                                       * REL REV SHP SUS TIME TUNBD TUNCB TUNCH TUNCP TUNOH TUNRS TUNSD TUNTM VEL VIB */
+_Static_assert(NELEM(MSRC_ORDER) == NELEM(N_MSRC) && NELEM(MDST_ORDER) == NELEM(N_MDST), "an order for every name");
 static const uint8_t *enum_order(const param_desc_t *d)
 {
-    return d->names == N_DIV ? DIV_ORDER : d->names == N_SLDIV ? SLDIV_ORDER : d->names == N_DTIME ? DTIME_ORDER : 0;
+    return d->names == N_DIV ? DIV_ORDER : d->names == N_SLDIV ? SLDIV_ORDER : d->names == N_DTIME ? DTIME_ORDER :
+           d->names == N_MSRC ? MSRC_ORDER : d->names == N_MDST ? MDST_ORDER : 0;
 }
 static int32_t enum_rank(const param_desc_t *d, int32_t v)   /* v's place in the shown order (+ min): the gauges */
 {
@@ -330,8 +348,17 @@ static int32_t enum_rank(const param_desc_t *d, int32_t v)   /* v's place in the
 static int32_t param_turn(const param_desc_t *d, int32_t v, int32_t steps)
 {
     const uint8_t *o = enum_order(d);
-    if (o)
-        return o[clamp(enum_rank(d, v) - d->min + steps, 0, d->max - d->min)] + d->min;
+    if (o) {                                          /* over the shown order, a step at a time past what it skips */
+        int32_t r = enum_rank(d, v) - d->min, n = d->max - d->min, s = steps > 0 ? 1 : -1, k, q;
+        for (k = steps; k; k -= s) {
+            for (q = r + s; q >= 0 && q <= n && enum_skip(d, o[q] + d->min); q += s)
+                ;
+            if (q < 0 || q > n)
+                break;                                /* (the end holds) */
+            r = q;
+        }
+        return o[r] + d->min;
+    }
     if (d->names == ESYNC_NAMES) {                    /* ENV SYNC: a note value a step (the first value showing it) */
         int32_t k = clamp((int32_t)esync_idx(v) + steps, 0, ESYNC_N - 1);
         return (k * 128 + ESYNC_N - 1) / ESYNC_N;
@@ -457,7 +484,8 @@ enum { SC_TRACK, SC_GLOBAL, SC_ENGINE, SC_STEP, SC_TRK };   /* SC_TRK: the TRACK
 enum { GR_NONE, GR_ADSR, GR_LFO, GR_STEPS, GR_ARP, GR_SCALE, GR_FX, GR_ROLL, GR_BROWSE, GR_SLOTS, GR_USER, GR_TRK,
        GR_SLCR, GR_MOD, GR_PATS, GR_SONG, GR_TOOLS, GR_CHORD, GR_SLICES, GR_EVENTS,
        GR_FMOP, GR_FMOP2, GR_FMENV, GR_INS,
-       GR_HOME_TRK };   /* (GR_STEPS: SEQ TOOLS' knobs; GR_FMOP..: FM6's operator pages, ui_fm6op.c; GR_HOME_TRK: TRACKS page) */
+       GR_HOME_TRK, GR_PARTS };   /* (GR_STEPS: SEQ TOOLS' knobs; GR_FMOP..: FM6's operator pages, ui_fm6op.c; GR_HOME_TRK: TRACKS page;
+                    * GR_PARTS: EDIT > PARTS, a DRUM track's sounds, ui_parts.c) */
 
 typedef struct {
     const char *title;
@@ -486,8 +514,8 @@ static const page_t PAGES[] = {
     {"EDIT 1", FAM_EDIT, SC_ENGINE, GR_NONE, {P_E0, P_E1, P_E2, P_E3}},
     {"EDIT 2", FAM_EDIT, SC_ENGINE, GR_NONE, {P_E4, P_E5, P_E6, P_E7}},
     {"FILTER", FAM_EDIT, SC_TRACK, GR_NONE, {P_FTYPE, P_E4, P_E5, P_E7}},   /* ANALOG only (1.5, #104): TYPE CUT RES KTR */
-    {"LANES", FAM_EDIT, SC_TRACK, GR_NONE, {P_LN0, P_LN1, P_LN2, P_LN3}},   /* DRUM only: the lane levels */
-    {"LANES 2", FAM_EDIT, SC_TRACK, GR_NONE, {P_LN4, P_LN5, P_LN6, P_LN7}},
+    {"PARTS", FAM_EDIT, SC_TRACK, GR_PARTS, {0xFF, 0xFF, 0xFF, P_LN0}},   /* DRUM only (1.2.0, was LANES / LANES 2): KNOB 1
+                                                                       * the sound, its DECAY TUNE (ui_parts.c) LEVEL */
     {"SLICES", FAM_EDIT, SC_TRACK, GR_SLICES, {0xFF, 0xFF, 0xFF, 0xFF}},   /* SLICE only: the slices by hand (ui_slice.c) */
     {"OPERATOR", FAM_EDIT, SC_TRACK, GR_FMOP, {0xFF, 0xFF, 0xFF, 0xFF}},    /* FM6 only: KNOB 1 the operator, then its */
     {"OP ENV", FAM_EDIT, SC_TRACK, GR_FMENV, {0xFF, 0xFF, 0xFF, 0xFF}},     /* bytes of the track's patch (ui_fm6op.c): */
@@ -524,6 +552,7 @@ static const page_t PAGES[] = {
 };
 #define NPAGES (sizeof(PAGES) / sizeof(PAGES[0]))
 static uint8_t mod_ui_slot;      /* the MOD page: the matrix slot (0..3) KNOB 2..4 edit */
+static uint8_t parts_sel;        /* EDIT > PARTS (1.2.0, ui_parts.c): the drum sound (lane 0..7) KNOB 2..4 edit */
 
 static const param_desc_t *page_desc(const page_t *pg, uint32_t slot, int16_t **valp)
 {
@@ -542,6 +571,8 @@ static const param_desc_t *page_desc(const page_t *pg, uint32_t slot, int16_t **
     }
     if (pg->graph == GR_MOD)                          /* SRC DST AMT of the slot shown */
         id += 3u * mod_ui_slot;
+    if (pg->graph == GR_PARTS)                        /* LEVEL: the sound shown's */
+        id += parts_sel & 7u;
     *valp = &TSEL->p[id];
     return track_desc(TSEL, id);
 }

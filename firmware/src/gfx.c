@@ -594,6 +594,23 @@ static int32_t text_w(const aafont_t *f, const char *s)
     return (pen + 8) >> 4;
 }
 
+/* text turned a quarter left (cv_text_up): a glyph's pixel (gx, gy) of the line lands at x + gy, y - gx */
+static struct { uint8_t on; int32_t x, y; } cv_up __attribute__((section(".pool")));   /* (main loop only; zeroed at boot) */
+static void cv_alpha_up(int32_t x, int32_t y, uint32_t w, uint32_t h, const uint8_t *d, const uint16_t *rv)
+{
+    uint32_t k = 0, gx, gy;
+    for (gy = 0; gy < h; gy++) {
+        int32_t px = cv_up.x + y + (int32_t)gy;
+        for (gx = 0; gx < w; gx++, k++) {
+            uint32_t v = (d[k >> 1] >> ((k & 1u) ? 0 : 4)) & 15u;
+            int32_t py = cv_up.y - x - (int32_t)gx + cv_oy;
+            if (v && (uint32_t)px < cv_w && py >= cv_cy0 && py < cv_cy1)
+                cv_px[(uint32_t)py * cv_w + (uint32_t)px] = rv[v];
+        }
+    }
+    GFX_HOOK_PIXELS(w * h);
+}
+
 static int32_t text_run(int32_t x, int32_t y, const aafont_t *f, const char *s, const uint16_t *rv, int32_t *bb)
 {
     int32_t pen = 0, err = 0, x0 = 0x7FFF, y0 = 0x7FFF, x1 = -0x7FFF, y1 = -0x7FFF;
@@ -621,6 +638,8 @@ static int32_t text_run(int32_t x, int32_t y, const aafont_t *f, const char *s, 
             int32_t gx = x + (pos >> 4) + g->bx, gy = y + g->by;
             if (!rv)
                 ;                                    /* (text_ink: measured only) */
+            else if (cv_up.on)
+                cv_alpha_up(gx, gy, g->bw, g->bh, f->data + g->off, rv);
             else if (f->hc)
                 cv_alpha_hc(gx, gy, g->bw, g->bh, f->data + g->off, f->hc, rv);
             else
@@ -693,6 +712,8 @@ static void text_ink(const aafont_t *f, const char *s, int32_t *b) { text_run(0,
 #define HALF_UP(v) ((v) >> 1)                       /* half, a pixel left over going left / up (also below 0) */
 /* the line top that centres face F's (S M) capitals' band in h rows (a row, a cell, a button): constant */
 #define CAP_IN(F, h) (HALF_UP((h) - AF_##F##_CAP_H) - AF_##F##_CAP_Y)
+#define CAP_B(F) (AF_##F##_CAP_Y + AF_##F##_CAP_H)        /* the capitals' bottom, the baseline, from the line's top (Inter:
+                                                     * its ascent; Pixelify Sans, DP3OYB: the ascent + 1) */
 /* the pen x that centres s's ink in w px */
 static int32_t ink_in(const aafont_t *f, const char *s, int32_t w)
 {
@@ -705,6 +726,18 @@ static int32_t ink_in(const aafont_t *f, const char *s, int32_t w)
 static int32_t cv_text_in(int32_t x0, int32_t y, int32_t w, const aafont_t *f, const char *s, uint16_t fg, uint16_t bg)
 {
     return cv_text_on(x0 + ink_in(f, s, w), y, f, s, fg, bg);
+}
+
+/* s read upwards (a quarter turn left, the letters' tops to the left), its first letter's foot on row yb: the
+ * capitals' band (AF_S_CAP_Y ..) in columns x .. x + CAP_H - 1. AF_S only (a font with no Huffman codes) */
+static void cv_text_up(int32_t x, int32_t yb, const char *s, uint16_t fg, uint16_t bg)
+{
+    int32_t b[4];
+    cv_up.on = 1;
+    cv_up.x = x - AF_S_CAP_Y;
+    cv_up.y = yb;
+    text_run(0, 0, &AF_S, s, ramp(fg, bg), b);
+    cv_up.on = 0;
 }
 
 /* s into d (n bytes), at most maxw px wide: never a smaller font, the end ellipsised. 1 = cut */

@@ -49,7 +49,7 @@
 #define FE_MAGIC 0x46455031u     /* "FEP1" */
 #define FE_ABI 1u                /* this header's layout (see Stability above) */
 #define FE_NVOICE 8              /* Felucca's: voices per part */
-#define FE_NPART 4               /* parts */
+#define FE_NPART 6               /* parts (DP3OYB: 6; a plugin built for Felucca's 4 is refused) */
 #define FE_MEM_MAX 12888u        /* bytes of engine memory a part has (engine_t.mem) */
 #define FE_NEW 0xFFu             /* engine: a new number from the host */
 #define FE_ID(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
