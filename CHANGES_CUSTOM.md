@@ -2,6 +2,25 @@
 
 ---
 
+## v1.2.1
+
+### GLO hold layer: key boxes and LEDs
+
+**Files:** `firmware/src/ui_layer.c`
+
+- In the key map, a PART key's box (T1 to T6) and a DRUM key's box (the eight parts) is filled with TEXT while its part plays. A muted part shows an X instead.
+- A key being held is filled with REC rather than ACCENT.
+- A track with no notes, or a drum part no step plays, has its key LED slow-pulse, in time with the FUNC and SOLO keys.
+- A DRUM key now mutes its part whether or not the part has steps. Steps added later stay muted until the part is unmuted.
+
+### STEP RECORD: SELECT moves the step
+
+**Files:** `firmware/src/ui_input.c`, `firmware/src/ui_draw.c`
+
+While step record is on, the SELECT knob moves the step that is recorded next: turning right moves forward (fewer steps left), turning left moves back. It stops at the first and last steps. SELECT does not change the tempo meanwhile; GLO + SELECT still does. The step being recorded is marked under the footer's step strip with the playhead's mark, drawn in REC.
+
+---
+
 ## v1.2.0
 
 ### EDIT > PARTS: per-part LEVEL, DECAY and TUNE

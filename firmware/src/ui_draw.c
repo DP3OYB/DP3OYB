@@ -1289,6 +1289,9 @@ static void draw_foot64(const track_t *t)
         uint32_t ph = (uint32_t)t->seq_idx % NSTEP;
         cv_rect(foot64_x(ph), 12, 2, 3, T_TEXT);
     }
+    if (song.step_mode)                                 /* STEP RECORD (1.2.1): the step it writes next, the same
+                                                         * mark in REC (the header's countdown) */
+        cv_rect(foot64_x(ui.cursor % NSTEP), 12, 2, 3, T_REC);
     if (song.seq_mode) {
         uint32_t cur = (uint32_t)ui.cursor % NSTEP;
         cv_rect(foot64_x(cur), 12, 2, 3, T_REC);
@@ -1328,7 +1331,7 @@ static void draw_foot(void)
     str_cpy(s + str_len(s), ti, sizeof ti);
     {   /* step markers: the playhead only when it is in the shown bank, the cursor only in SEQ */
         uint32_t ph = song.playing ? t->seq_idx : 0xFFu;
-        sig = str_hash(0x9E3779B9u, s) + ph * 97u + (song.seq_mode ? ui.cursor : 0xFFu) * 3001u + steps_hash(t) +
+        sig = str_hash(0x9E3779B9u, s) + ph * 97u + (song.seq_mode || song.step_mode ? ui.cursor + song.step_mode * 0x100u : 0xFFu) * 3001u + steps_hash(t) +
               (ui.home ? 0u : page_icon(pg)) * 7121u +
               ui.bank * 7u + (uint32_t)t->p[P_SLEN] * 13u;
     }

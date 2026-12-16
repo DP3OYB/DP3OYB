@@ -2,7 +2,7 @@
 
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
-A 6-track performance groovebox enhanced from [Felucca](https://github.com/hugelton/Felucca). Adds 2 LFOs with sequencer trigs, retriggering envelopes, mixer and track sequencing views with quick-access controls, note hold, LED-assisted chord-mode, and a redesigned UI optimized for live use. Current version: **1.2.0**
+A 6-track performance groovebox enhanced from [Felucca](https://github.com/hugelton/Felucca). Adds 2 LFOs with sequencer trigs, retriggering envelopes, mixer and track sequencing views with quick-access controls, note hold, LED-assisted chord-mode, and a redesigned UI optimized for live use. Current version: **1.2.1**
 
 [Try it in your browser](https://DP3OYB.github.io/DP3OYB/try/) — no FM-1 needed.
 
@@ -79,9 +79,10 @@ Double-tap **REC** to enter step record mode (REC LED breathes). Notes played on
 | --- | --- |
 | **OCT−** | Insert TIE at the cursor and advance |
 | **OCT+** | Insert REST at the cursor and advance |
+| **SELECT** | Move the step to record: right goes forward (fewer steps left), left goes back; no tempo change while step record is on (GLO + SELECT still sets it) |
 | **REC** single tap | Exit step record and arm live record |
 
-The cursor position is shown on the SEQ step page.
+The cursor position is shown on the SEQ step page, and by a REC-coloured mark under the footer's step strip (where the playhead's mark shows while playing).
 
 ### Hold layers
 

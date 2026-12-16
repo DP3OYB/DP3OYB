@@ -675,7 +675,7 @@ static void glo_lane(uint32_t l)                   /* a DRUM key: its lane's MUT
 {
     int32_t d = glo_drum();
     track_t *t;
-    if (d < 0 || !((glo_lanes(&trk[d]) >> l) & 1u))
+    if (d < 0)                                     /* (1.2.1: any lane, notes or none, as the PART keys) */
         return;
     t = &trk[d];
     drum_mute[d % NPART] ^= (uint8_t)(1u << l);
@@ -951,10 +951,27 @@ static uint32_t layer_oct(uint32_t pressed, uint32_t oct)
 /* lit = in effect now (held, the value, a track sounding), breathing = can be pressed (*br: dark .. ~60 % and
  * back, ~1.1 s, bsp/boards/fm1/fm1_input.h fm1_led_breath; was a hard 250 ms blink, #119), dark = nothing there */
 static int glo_sounding(uint32_t t) { return !trk[t].p[P_MUTE] && (!perf_solo || ((perf_solo >> t) & 1u)); }
-/* GLO key k's LED: PART a track sounding, SOLO held, LEARN on, FILL held, DRUM a lane sounding (one it can mute) */
+/* a PART or DRUM key with no notes to play (1.2.1: it breathes, as FUNC and SOLO): a track whose sequence is empty, a
+ * lane no step of glo_drum's track strikes */
+static uint32_t glo_key_empty(uint32_t k)
+{
+    int32_t d;
+    uint32_t i, m = 0;
+    if (k < GK_PART + NTRK)
+        return (uint32_t)seq_is_empty(&trk[k - GK_PART]);
+    if (k < GK_DRUM || (d = glo_drum()) < 0)
+        return 0;
+    for (i = 0; i < NSTEP; i++)
+        m |= step_lanes(&trk[d].step[i]);
+    return !((m >> (k - GK_DRUM)) & 1u);
+}
+/* GLO key k's LED: PART a track sounding, SOLO held, LEARN on, FILL held, DRUM a lane sounding (one it can mute);
+ * PART / DRUM with no notes: off (it breathes) */
 static uint32_t glo_key_on(uint32_t k)
 {
     int32_t d;
+    if ((k < GK_PART + NTRK || k >= GK_DRUM) && glo_key_empty(k))
+        return 0;
     if (k < GK_PART + NTRK)
         return (uint32_t)glo_sounding(k - GK_PART);
     if (k >= GK_SOLO && k < GK_SOLO + NTRK)
@@ -979,7 +996,8 @@ static uint32_t layer_leds(uint32_t *br)
         } else if (l == LAYER_GLO) {                    /* PART, DRUM: sounding lit, muted dark; SOLO held lit, FUNC */
             on = glo_key_on(k);                         /* lit when on; SOLO, FUNC breathe */
             can = (k >= GK_SOLO && k < GK_SOLO + NTRK) || (k >= GK_FUNC && k < GK_FUNC + GF_N &&
-                  (k != GK_FUNC + GF_TAP || !song.g[G_CLOCK]));
+                  (k != GK_FUNC + GF_TAP || !song.g[G_CLOCK])) ||   /* PART, DRUM: no notes (1.2.1) */
+                  ((k < GK_PART + NTRK || k >= GK_DRUM) && glo_key_empty(k));
         } else if (l == LAYER_SCL) {                    /* the root lit, the scale's notes breathe */
             e = (k + 5u + 12u - root) % 12u;
             on = e == 0u;
@@ -1147,8 +1165,8 @@ static void layer_fx(void)
  * and under them the map of the keys (GLO_MAP: the user's drawing, a text bitmap, 240 x 38 at GM_Y): each key's
  * box where it lies on the keyboard (black keys the upper row, the keys between groups left out), a bracket under
  * each group and a 1 px line from it towards the group's keys on the panel. A key's box is filled with what it
- * does now: held the accent, a muted track or lane KEY, LEARN on THEME; empty: nothing on. A name the key can do
- * nothing for now (a lane its track's steps never strike, TAP on an external clock, no DRUM track) DIM */
+ * does now: held REC; a PART or DRUM key TEXT, muted an X (1.2.1); LEARN on THEME; empty: nothing on. A name the key can do
+ * nothing for now (TAP on an external clock, no DRUM track) DIM */
 #define GM_Y 84                                         /* the map's top row */
 #define GN_YB 77                                        /* the names' feet */
 #define GN_W 61                                         /* .. and their longest (rows 17 .. 77) */
@@ -1177,13 +1195,23 @@ static int32_t glo_box_x(uint32_t k)
     static const uint8_t W[12] = {0, 0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6};   /* F .. E: the white key at or left of it */
     return 3 + 15 * (int32_t)((k / 12u) * 7u + W[k % 12u]) + (key_black(k) ? 8 : 0);
 }
+/* a muted track's or lane's box (1.2.1): an X in the map's ink across its 7 x 10 inside, rows 2..8 (the user's drawing) */
+static void glo_x(int32_t bx, int32_t by)
+{
+    int32_t r;
+    for (r = 0; r < 7; r++) {
+        int32_t a = r < 4 ? r : 6 - r;
+        cv_rect(bx + 1 + a, by + 3 + r, 1, 1, T_MID);
+        cv_rect(bx + 7 - a, by + 3 + r, 1, 1, T_MID);
+    }
+}
 static void layer_glo(void)
 {
     static const char *const FN[GF_N] = {"LEARN", "FILL", "TAP", "STOP"};
     static const char *const LANE[NLANE] = {"KICK", "SNARE", "CLAP", "HATCL", "HATOP", "TOM", "RIM", "BELL"};
     static const uint8_t G0[4] = {GK_PART, GK_FUNC, GK_SOLO, GK_DRUM}, GN[4] = {NTRK, GF_N, NTRK, NLANE};
     int32_t d = glo_drum();
-    uint32_t g, i, lanes = d >= 0 ? glo_lanes(&trk[d]) : 0u, held = kb_layer | lys.solo | lys.fill;
+    uint32_t g, i, held = kb_layer | lys.solo | lys.fill;
     char nm[16], fit[16];
     for (g = 0; g < 4u; g++) {
         const char *title = g == 0u ? "PART" : g == 1u ? "FUNC" : g == 2u ? "SOLO" : "DRUM";
@@ -1206,14 +1234,16 @@ static void layer_glo(void)
                 dim = i == GF_TAP && song.g[G_CLOCK];
             } else {
                 str_cpy(nm, d >= 0 ? drum_lane_name(&trk[d], i) : LANE[i], sizeof nm);
-                dim = !((lanes >> i) & 1u);
+                dim = d < 0;
             }
             text_fit(fit, sizeof fit, nm, &AF_S, GN_W);
             cv_text_up(GN_X0[g] + 9 * (int32_t)i, GN_YB, fit, dim ? T_DIM : T_TEXT, T_SURF);
             if (((held >> k) & 1u) || (g == 1u && i == GF_FILL && seq_fill))
-                c = T_ACCENT;
+                c = T_REC;
             else if ((g == 0u && trk[i].p[P_MUTE]) || (g == 3u && d >= 0 && ((drum_mute[d % NPART] >> i) & 1u)))
-                c = T_KEY;
+                glo_x(bx, by);
+            else if (g == 0u || (g == 3u && d >= 0))
+                c = T_TEXT;
             else if (g == 1u && i == GF_LEARN && ui.ml.on)
                 c = T_THEME;
             if (c)

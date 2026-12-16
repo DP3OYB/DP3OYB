@@ -2021,7 +2021,13 @@ static void ui_input(void)
         rec_dtap_abort();
     }
     if ((s = glo ? sel : panel_enc(EN_SELECT)) != 0) {   /* SELECT knob = global tempo; */
-        if (!glo && sel_mode() >= SEL_MODW) {         /* MENU > SELECT MODW / VEL (1.5.6, #84): it plays */
+        if (!glo && song.step_mode) {                   /* STEP RECORD (1.2.1): the step it writes next, a detent
+                                                         * each (right: on, fewer left; left: back), held in the
+                                                         * pattern; no tempo meanwhile but GLO + SELECT's */
+            int32_t len = TSEL->p[P_SLEN] > 0 ? TSEL->p[P_SLEN] : 1;
+            cursor_set(clamp((int32_t)ui.cursor + s, 0, len - 1));
+            ui.force = 1;
+        } else if (!glo && sel_mode() >= SEL_MODW) {         /* MENU > SELECT MODW / VEL (1.5.6, #84): it plays */
             sel_play(sel_mode(), s);
         } else if (!glo && sel_mode() == SEL_PAGE) {   /* MENU > SELECT PAGE (1.5.5, #188): the pages, a detent
                                                          * each (ui.c page_turn); the tempo is GLO + SELECT, CLOCK's

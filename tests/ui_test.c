@@ -4157,17 +4157,21 @@ static int test_quick_layers(void)
      * mutes latch (lit = sounding), SOLO while held, the keys between none, TAP, levels, OCT- */
     ui_power_on();
     usb.config = 1; mo = mo_w;
+    for (i = 0; i < NTRK; i++)                          /* (notes in every track: none breathes as empty) */
+        trk[i].step[0].hit = 1u;
+    trk[5].step[0].hit = 0;                             /* (.. but T6) */
     lay_combo(B_GLO, G_PART(1));
     ok = trk[1].p[P_MUTE] == 1 && ui.layer == LAYER_GLO && !gates() && mo_w == mo;
     a = leds_at(0); b2 = leds_at(250);
     ok &= ((a & b2) >> G_PART(0)) & 1u && !(((a | b2) >> G_PART(1)) & 1u);         /* T1 sounding lit, T2 muted dark */
+    ok &= ((a ^ b2) >> G_PART(5)) & 1u;                 /* 1.2.1: T6, no notes, breathes */
     for (i = 0; i < NTRK; i++)                          /* SOLO breathes */
         ok &= ((a ^ b2) >> G_SOLO(i)) & 1u;
     for (i = 0; i < 4u; i++)                            /* LEARN FILL TAP STOP breathe */
         ok &= ((a ^ b2) >> G_FN(i)) & 1u;
     ok &= !(((a | b2) >> 6) & 1u) && !(((a | b2) >> 11) & 1u) && !(((a | b2) >> 18) & 1u);   /* B3 E4 B4 none */
     key_up(G_PART(1)); btn_up(B_GLO); frame();
-    bad += check("GLO + F#3: T2 MUTE latched (SET), silent, no MIDI; LEDs: sounding lit, muted dark", ok &&
+    bad += check("GLO + F#3: T2 MUTE latched (SET), silent, no MIDI; LEDs: sounding lit, muted dark, empty breathes", ok &&
                  trk[1].p[P_MUTE] == 1 && !ui.layer);
     lay_combo(B_GLO, G_PART(1)); key_up(G_PART(1)); frame();
     lay_combo(B_GLO, G_PART(2)); key_up(G_PART(2)); frame();
@@ -7713,6 +7717,32 @@ static int test_rec_layer(void)
     frames(500);
     ok &= !song.step_mode && song.rec == 0u && transport_req == 0u;
     bad += check("  DP3OYB: REC double tapped toggles STEP RECORD (nothing armed, nothing started)", ok);
+    {   /* 1.2.1: STEP RECORD: SELECT moves the step it writes next (right on, left back, held in the pattern), no tempo */
+        int16_t bpm;
+        ui_power_on();
+        go_page(GR_ROLL); frame();
+        TSEL->p[P_SLEN] = 16;
+        fm1_ms += 450u;
+        tap_quick(B_REC); frames(64); tap_quick(B_REC); frames(500);
+        bpm = song.g[G_BPM];
+        ok = song.step_mode && ui.cursor == 0u;
+        turn(EN_SELECT, 3); frame();
+        ok &= ui.cursor == 3u && song.g[G_BPM] == bpm;
+        turn(EN_SELECT, -1); frame();
+        ok &= ui.cursor == 2u;
+        turn(EN_SELECT, -9); frame();
+        ok &= ui.cursor == 0u && song.step_mode;        /* (held at the first step) */
+        turn(EN_SELECT, 40); frame();
+        ok &= ui.cursor == 15u && song.step_mode && song.g[G_BPM] == bpm;   /* (.. and at the last) */
+        turn(EN_SELECT, -5); frame();
+        key_down(white(0)); frame(); key_up(white(0)); frames(64);
+        ok &= ui.cursor == 11u && TSEL->step[10].n != 0u && TSEL->step[0].n == 0u;   /* the note at the step moved to */
+        tap_quick(B_REC); frames(64); tap_quick(B_REC); frames(500);
+        ok &= !song.step_mode;
+        turn(EN_SELECT, 2); frame();
+        ok &= ui.cursor == 11u && song.g[G_BPM] != bpm; /* off again: the tempo */
+        bad += check("  1.2.1: STEP RECORD: SELECT moves the step (right on, left back, held in the pattern), no tempo", ok);
+    }
     return bad;
 }
 
@@ -10074,20 +10104,22 @@ static int test_edit_quick_actions(void)
     trk[3].eng_req = ENGI_DRUM;
     bad += check("  none selected yet: the first DRUM track; no DRUM track: the keys dark and inert", ok);
 
-    /* a lane its steps never strike: dark, inert (a muted one stays, to unmute it) */
+    /* a lane its steps never strike: breathes (1.2.1, as FUNC and SOLO), inert (a muted one stays, to unmute it) */
     ui_power_on();
     track_select(3); go_home(); qa_lanes(TSEL, 0x0Fu); frame();
     btn_down(B_GLO); frames(500);
     a = leds_at(0); b2 = leds_at(250);
-    ok = ((a & b2) >> 22) & 1u && !(((a | b2) >> 23) & 1u);
-    key_down(23); frame(); key_up(23); frame();        /* HATOP: no step strikes it */
+    ok = ((a & b2) >> 22) & 1u && ((a ^ b2) >> 23) & 1u;
+    key_down(23); frame(); key_up(23); frame();        /* HATOP: no step strikes it: muted all the same (1.2.1) */
+    ok &= drum_mute[3] == 16u && msg_is("HATOP MUTED");
+    key_down(23); frame(); key_up(23); frame();
     ok &= !drum_mute[3];
     key_down(22); frame(); key_up(22); frame();        /* HATCL muted */
     qa_lanes(TSEL, 0x07u);                             /* (its steps gone: muted, it can still be unmuted) */
     key_down(22); frame(); key_up(22); frame();
     ok &= !drum_mute[3];
     btn_up(B_GLO); frame();
-    bad += check("  a lane no step strikes: dark, inert; a muted one can be unmuted", ok);
+    bad += check("  a lane no step strikes: breathes, mutes as any (1.2.1); a muted one can be unmuted", ok);
 
     /* OCT-: the mutes as the layer opened */
     qa_lanes(TSEL, 0xFFu);
