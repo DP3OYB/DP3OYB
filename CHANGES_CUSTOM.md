@@ -2,6 +2,16 @@
 
 ---
 
+## v1.2.2
+
+### The update loader has DP3OYB's own identity
+
+**Files:** `firmware/loader/loader.c`, `tools/build.py`
+
+During an install the FM-1 runs the update loader from the new package. That loader still identified itself over USB as `ota-FM-1_900`, Felucca's identity, so in update mode the FM-1 looked like it was installing Felucca. It now identifies as `ota-FM-1_50509`, built from the same identity as the firmware (FM-1_50509), so the two can't drift apart again. Installers find the loader by the `ota-FM-1` prefix, so installing works as before. Tested on a real FM-1.
+
+---
+
 ## v1.2.1
 
 ### GLO hold layer: key boxes and LEDs
